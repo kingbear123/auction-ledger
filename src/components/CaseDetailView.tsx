@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
+  ArrowDownLeft,
   ArrowLeft,
+  ArrowUpRight,
   CalendarClock,
   Camera,
   CheckSquare,
@@ -26,6 +28,7 @@ import {
   LEDGER_SECTION_LABELS,
   SALE_TYPE_LABELS,
   TAX_TYPE_LABELS,
+  type TransactionFlow,
 } from '../lib/taxBookkeepingEngine';
 
 interface CaseDetailViewProps {
@@ -36,7 +39,8 @@ interface CaseDetailViewProps {
   onEditCase: (c: AuctionCase) => void;
   onDeleteCase: (c: AuctionCase) => void;
   onToggleChecklist: (c: AuctionCase, itemId: string) => void;
-  onOpenCapture: (caseId: string) => void;
+  onOpenCapture: (caseId: string, flow?: TransactionFlow) => void;
+  onEditEntry: (entry: LedgerEntry) => void;
   onQuickPostAcquisition: (c: AuctionCase) => Promise<void>;
   onPreviewDocument: (docItem: AuctionDocument) => void;
   onDeleteDocument: (docItem: AuctionDocument) => void;
@@ -52,6 +56,7 @@ export const CaseDetailView: React.FC<CaseDetailViewProps> = ({
   onDeleteCase,
   onToggleChecklist,
   onOpenCapture,
+  onEditEntry,
   onQuickPostAcquisition,
   onPreviewDocument,
   onDeleteDocument,
@@ -59,6 +64,9 @@ export const CaseDetailView: React.FC<CaseDetailViewProps> = ({
 }) => {
   const [tab, setTab] = useState<'ledger' | 'docs' | 'checklist'>('ledger');
   const [postingBid, setPostingBid] = useState(false);
+
+  const saleType = getCaseSaleType(auctionCase);
+  const isGeneralSale = saleType === 'general_sale';
 
   const totalCapital = entries
     .filter((e) => e.ledgerSection === 'fixed_asset')
@@ -90,12 +98,25 @@ export const CaseDetailView: React.FC<CaseDetailViewProps> = ({
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 16 }}>
         <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
           <ArrowLeft size={16} />
-          사건 목록으로
+          물건 목록으로
         </button>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => onOpenCapture(auctionCase.id)}>
-            <Camera size={15} />
-            이 사건 서류 촬영·기장
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => onOpenCapture(auctionCase.id, 'expense')}
+          >
+            <ArrowUpRight size={15} />
+            지출 기장 · 촬영
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            style={{ borderColor: '#16A34A', color: '#15803D' }}
+            onClick={() => onOpenCapture(auctionCase.id, 'income')}
+          >
+            <ArrowDownLeft size={15} />
+            수입 기장
           </button>
           {auctionCase.winningBidAmount > 0 && (
             <button
@@ -107,9 +128,13 @@ export const CaseDetailView: React.FC<CaseDetailViewProps> = ({
               <FilePlus2 size={15} />
               {postingBid
                 ? '기장 중...'
-                : hasBidLedgerEntry
-                  ? '낙찰가·잔금 추가 기장'
-                  : '낙찰가·잔금 원클릭 기장'}
+                : isGeneralSale
+                  ? hasBidLedgerEntry
+                    ? '매매가·잔금 추가 기장'
+                    : '매매가·잔금 원클릭 기장'
+                  : hasBidLedgerEntry
+                    ? '낙찰가·잔금 추가 기장'
+                    : '낙찰가·잔금 원클릭 기장'}
             </button>
           )}
           <button type="button" className="btn btn-neutral btn-sm" onClick={() => onEditCase(auctionCase)}>
@@ -127,8 +152,16 @@ export const CaseDetailView: React.FC<CaseDetailViewProps> = ({
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
-              <span className={`tag ${getCaseSaleType(auctionCase) === 'public_sale' ? 'tag-yellow' : 'tag-cyan'}`}>
-                {SALE_TYPE_LABELS[getCaseSaleType(auctionCase)]}
+              <span
+                className={`tag ${
+                  saleType === 'general_sale'
+                    ? 'tag-green'
+                    : saleType === 'public_sale'
+                      ? 'tag-yellow'
+                      : 'tag-cyan'
+                }`}
+              >
+                {SALE_TYPE_LABELS[saleType]}
               </span>
               <span className="tag tag-blue">{ASSET_TYPE_LABELS[auctionCase.assetType]}</span>
               <span className="tag tag-green">{CASE_STATUS_LABELS[auctionCase.status]}</span>
@@ -147,28 +180,45 @@ export const CaseDetailView: React.FC<CaseDetailViewProps> = ({
                 </span>
               )}
               {bidRatio !== null && (
-                <span className="tag tag-neutral">낙찰가율 {bidRatio}%</span>
+                <span className="tag tag-neutral">
+                  {isGeneralSale ? `시세 대비 ${bidRatio}%` : `낙찰가율 ${bidRatio}%`}
+                </span>
               )}
               <span className="tag tag-neutral">부가세 {TAX_TYPE_LABELS[auctionCase.taxType]}</span>
               <span className="case-number">
-                {auctionCase.caseNumber} · {auctionCase.courtName}
+                {auctionCase.caseNumber}
+                {auctionCase.courtName ? ` · ${auctionCase.courtName}` : ''}
               </span>
             </div>
             <h2 style={{ margin: '0 0 8px', fontSize: 21 }}>{auctionCase.title}</h2>
             <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
               {auctionCase.metadata.appraisalAmount ? (
-                <span>감정가: <strong className="tabular">{formatKRW(auctionCase.metadata.appraisalAmount)}</strong></span>
+                <span>
+                  {isGeneralSale ? '시세:' : '감정가:'}{' '}
+                  <strong className="tabular">{formatKRW(auctionCase.metadata.appraisalAmount)}</strong>
+                </span>
               ) : null}
-              <span>낙찰가: <strong className="tabular">{formatKRW(auctionCase.winningBidAmount)}</strong></span>
+              <span>
+                {isGeneralSale ? '매매가:' : '낙찰가:'}{' '}
+                <strong className="tabular">{formatKRW(auctionCase.winningBidAmount)}</strong>
+              </span>
               {auctionCase.depositAmount > 0 && (
                 <span>
-                  보증금: <strong className="tabular">{formatKRW(auctionCase.depositAmount)}</strong> (잔금{' '}
+                  {isGeneralSale ? '계약금:' : '보증금:'}{' '}
+                  <strong className="tabular">{formatKRW(auctionCase.depositAmount)}</strong> (잔금{' '}
                   <strong className="tabular">{formatKRW(remainingBalance)}</strong>)
                 </span>
               )}
-              {auctionCase.bidDate && <span>낙찰일: <span className="tabular">{auctionCase.bidDate}</span></span>}
+              {auctionCase.bidDate && (
+                <span>
+                  {isGeneralSale ? '계약일:' : '낙찰일:'} <span className="tabular">{auctionCase.bidDate}</span>
+                </span>
+              )}
               {auctionCase.balanceDueDate && (
-                <span>잔금기한: <strong className="tabular">{auctionCase.balanceDueDate}</strong></span>
+                <span>
+                  {isGeneralSale ? '잔금일:' : '잔금기한:'}{' '}
+                  <strong className="tabular">{auctionCase.balanceDueDate}</strong>
+                </span>
               )}
               {auctionCase.metadata.address && <span>소재지: {auctionCase.metadata.address}</span>}
               {auctionCase.metadata.exclusiveAreaSqm && <span>전용 {auctionCase.metadata.exclusiveAreaSqm}㎡</span>}
@@ -182,7 +232,7 @@ export const CaseDetailView: React.FC<CaseDetailViewProps> = ({
         <div className="kpi-card">
           <div className="kpi-label">기장 취득원가·자본적지출</div>
           <div className="kpi-value tabular">{formatKRW(totalCapital)}</div>
-          <div className="kpi-sub">낙찰가·취득세·법무사·자본적 수리</div>
+          <div className="kpi-sub">취득가·취득세·법무사·자본적 수리</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">기장 당기비용</div>
@@ -191,8 +241,10 @@ export const CaseDetailView: React.FC<CaseDetailViewProps> = ({
         </div>
         <div className="kpi-card">
           <div className="kpi-label">기장 수입(매출)</div>
-          <div className="kpi-value tabular">{formatKRW(totalIncome)}</div>
-          <div className="kpi-sub">임대료·매도대금</div>
+          <div className="kpi-value tabular" style={{ color: 'var(--success-text)' }}>
+            {formatKRW(totalIncome)}
+          </div>
+          <div className="kpi-sub">매도대금·월세·보증금·배당금 등</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">보관 서류 / 진행률</div>
@@ -240,11 +292,26 @@ export const CaseDetailView: React.FC<CaseDetailViewProps> = ({
         entries.length === 0 ? (
           <div className="empty-state">
             <h3>아직 기장된 비용·수입 내역이 없습니다</h3>
-            <p>취득세 납부확인서, 법무사 영수증, 수리비 세금계산서를 촬영하면 자동으로 간편장부에 기장됩니다.</p>
-            <button type="button" className="btn btn-primary" onClick={() => onOpenCapture(auctionCase.id)}>
-              <Camera size={16} />
-              첫 증빙 촬영·자동 기장하기
-            </button>
+            <p>지출 영수증을 촬영하거나 수입·지출을 직접 입력해 세무 장부에 기장해 보세요.</p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => onOpenCapture(auctionCase.id, 'expense')}
+              >
+                <ArrowUpRight size={16} />
+                지출 기장 · 촬영
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ borderColor: '#16A34A', color: '#15803D' }}
+                onClick={() => onOpenCapture(auctionCase.id, 'income')}
+              >
+                <ArrowDownLeft size={16} />
+                수입 기장
+              </button>
+            </div>
           </div>
         ) : (
           <div className="table-wrap">
@@ -297,7 +364,11 @@ export const CaseDetailView: React.FC<CaseDetailViewProps> = ({
                     <td>{entry.counterpartyName || '-'}</td>
                     <td>{EVIDENCE_TYPE_LABELS[entry.evidenceType]}</td>
                     <td className="num-col">
-                      <strong>{formatKRW(entry.totalAmount)}</strong>
+                      <strong
+                        style={entry.ledgerSection === 'income' ? { color: 'var(--success-text)' } : undefined}
+                      >
+                        {formatKRW(entry.totalAmount)}
+                      </strong>
                       {entry.vatAmount > 0 && (
                         <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                           부가세 {formatKRW(entry.vatAmount)}
@@ -305,14 +376,24 @@ export const CaseDetailView: React.FC<CaseDetailViewProps> = ({
                       )}
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => onDeleteEntry(entry.id)}
-                        title="삭제"
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onEditEntry(entry)}
+                          title="수정"
+                        >
+                          <Edit3 size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onDeleteEntry(entry.id)}
+                          title="삭제"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

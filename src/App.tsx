@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
+  ArrowDownLeft,
   ArrowLeftRight,
+  ArrowUpRight,
   Building2,
   CalendarClock,
   Camera,
@@ -15,6 +17,8 @@ import {
   LogOut,
   Package,
   Plus,
+  Scale,
+  Search,
   Settings,
   X,
 } from 'lucide-react';
@@ -56,12 +60,15 @@ import {
   calculateBalanceDDay,
   calculateBidRatio,
   CASE_STATUS_LABELS,
+  evaluateBookkeepingObligation,
   formatKRW,
   generateNextEvidenceCode,
   getCaseSaleType,
   SALE_TYPE_LABELS,
   TAX_TYPE_LABELS,
   todayISO,
+  type BookkeepingModeChoice,
+  type TransactionFlow,
 } from './lib/taxBookkeepingEngine';
 import {
   generateEvidencePdf,
@@ -84,6 +91,7 @@ import type {
   BusinessEntity,
   ExportBatch,
   LedgerEntry,
+  SaleType,
   UserProfile,
 } from './types/domain';
 import { GoogleAuthButton } from './components/GoogleAuthButton';
@@ -117,10 +125,14 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<NavTab>('cases');
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
+  const [saleTypeFilter, setSaleTypeFilter] = useState<'all' | SaleType>('all');
+  const [caseKeyword, setCaseKeyword] = useState('');
   const [caseModalOpen, setCaseModalOpen] = useState(false);
   const [editingCase, setEditingCase] = useState<AuctionCase | null>(null);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captureDefaultCaseId, setCaptureDefaultCaseId] = useState<string | undefined>(undefined);
+  const [captureInitialFlow, setCaptureInitialFlow] = useState<TransactionFlow>('expense');
+  const [editingLedgerEntry, setEditingLedgerEntry] = useState<LedgerEntry | null>(null);
   const [captureInboxItem, setCaptureInboxItem] = useState<{
     docItem: AuctionDocument;
     dataUrl: string;
@@ -445,6 +457,14 @@ export function App() {
       if (!ok) return;
     }
 
+    const saleType = getCaseSaleType(c);
+    const isGeneralSale = saleType === 'general_sale';
+    const defaultParty =
+      c.courtName ||
+      (isGeneralSale ? '매도인 / 중개업소' : saleType === 'public_sale' ? '온비드(캠코)' : '관할법원');
+    const payMethod = isGeneralSale ? 'transfer' : 'court';
+    const evType = isGeneralSale ? 'transfer_agreement' : 'tax_notice';
+
     const deposit = Math.min(c.depositAmount || 0, c.winningBidAmount);
     const balance = Math.max(0, c.winningBidAmount - deposit);
     const workingEntries = [...entries];
@@ -460,20 +480,23 @@ export function App() {
         transactionDate: txDate,
         ledgerSection: 'fixed_asset',
         auctionCategory: '낙찰가/잔금',
-        description: `[${c.caseNumber}] 입찰보증금 납부`,
-        counterpartyName:
-          c.courtName || (getCaseSaleType(c) === 'public_sale' ? '온비드(캠코)' : '관할법원'),
+        description: isGeneralSale
+          ? `[${c.caseNumber}] 매매 계약금 지급`
+          : `[${c.caseNumber}] 입찰보증금 납부`,
+        counterpartyName: defaultParty,
         counterpartyBizNo: '',
         supplyAmount: deposit,
         vatAmount: 0,
         totalAmount: deposit,
-        paymentMethod: 'court',
-        evidenceType: 'tax_notice',
+        paymentMethod: payMethod,
+        evidenceType: evType,
         isVatDeductible: false,
         expenditureNature: 'acquisition',
         warningFlags: [],
         isVerified: true,
-        memo: '사건 기본정보에서 원클릭 자동 기장됨 (입찰보증금)',
+        memo: isGeneralSale
+          ? '물건 기본정보에서 원클릭 자동 기장됨 (계약금)'
+          : '물건 기본정보에서 원클릭 자동 기장됨 (입찰보증금)',
       });
       workingEntries.push({
         id: 'tmp-dep',
@@ -490,8 +513,8 @@ export function App() {
         supplyAmount: deposit,
         vatAmount: 0,
         totalAmount: deposit,
-        paymentMethod: 'court',
-        evidenceType: 'tax_notice',
+        paymentMethod: payMethod,
+        evidenceType: evType,
         isVatDeductible: false,
         expenditureNature: 'acquisition',
         warningFlags: [],
@@ -513,21 +536,31 @@ export function App() {
         transactionDate: txDate,
         ledgerSection: 'fixed_asset',
         auctionCategory: '낙찰가/잔금',
-        description:
-          deposit > 0 ? `[${c.caseNumber}] 경락잔금 납부` : `[${c.caseNumber}] 낙찰대금 전액 납부`,
-        counterpartyName:
-          c.courtName || (getCaseSaleType(c) === 'public_sale' ? '온비드(캠코)' : '관할법원'),
+        description: isGeneralSale
+          ? deposit > 0
+            ? `[${c.caseNumber}] 매매 잔금 지급`
+            : `[${c.caseNumber}] 매매대금 전액 지급`
+          : deposit > 0
+            ? `[${c.caseNumber}] 경락잔금 납부`
+            : `[${c.caseNumber}] 낙찰대금 전액 납부`,
+        counterpartyName: defaultParty,
         counterpartyBizNo: '',
         supplyAmount: balance,
         vatAmount: 0,
         totalAmount: balance,
-        paymentMethod: 'court',
-        evidenceType: 'tax_notice',
+        paymentMethod: payMethod,
+        evidenceType: evType,
         isVatDeductible: false,
         expenditureNature: 'acquisition',
         warningFlags: [],
         isVerified: true,
-        memo: deposit > 0 ? '사건 기본정보에서 원클릭 자동 기장됨 (잔금)' : '사건 기본정보에서 원클릭 자동 기장됨 (낙찰가)',
+        memo: isGeneralSale
+          ? deposit > 0
+            ? '물건 기본정보에서 원클릭 자동 기장됨 (매매잔금)'
+            : '물건 기본정보에서 원클릭 자동 기장됨 (매매가)'
+          : deposit > 0
+            ? '물건 기본정보에서 원클릭 자동 기장됨 (잔금)'
+            : '물건 기본정보에서 원클릭 자동 기장됨 (낙찰가)',
       });
       createdCount++;
     }
@@ -540,8 +573,8 @@ export function App() {
       type: 'success',
       text:
         createdCount === 2
-          ? `입찰보증금(${formatKRW(deposit)})과 잔금(${formatKRW(balance)})이 고정자산(취득원가)으로 간편장부에 자동 기장되었습니다.`
-          : `낙찰가(${formatKRW(c.winningBidAmount)})가 고정자산(취득원가)으로 간편장부에 자동 기장되었습니다.`,
+          ? `${isGeneralSale ? '계약금' : '입찰보증금'}(${formatKRW(deposit)})과 잔금(${formatKRW(balance)})이 고정자산(취득원가)으로 자동 기장되었습니다.`
+          : `${isGeneralSale ? '매매가' : '낙찰가'}(${formatKRW(c.winningBidAmount)})가 고정자산(취득원가)으로 자동 기장되었습니다.`,
     });
   };
 
@@ -672,6 +705,18 @@ export function App() {
     const current = await ensureSignedIn(payload.uploadToDrive);
     if (!current || !activeBusiness) throw new Error('Google 로그인 및 사업자 선택 후 저장할 수 있습니다.');
 
+    if (payload.editingEntryId) {
+      await updateLedgerEntry(payload.editingEntryId, {
+        ...payload.ledgerData,
+      });
+      setEditingLedgerEntry(null);
+      setBanner({
+        type: 'success',
+        text: `장부 항목(${payload.ledgerData.evidenceCode})이 수정되었습니다.`,
+      });
+      return;
+    }
+
     const targetCase = cases.find((c) => c.id === payload.caseId);
     if (payload.uploadToDrive && payload.compressedImage && targetCase) {
       const stdName = buildStandardEvidenceFilename({
@@ -733,6 +778,7 @@ export function App() {
     periodEnd: string;
     caseIdFilter: string;
     mode: 'excel' | 'pdf' | 'zip' | 'drive';
+    bookkeepingMode: BookkeepingModeChoice;
     filteredEntries: LedgerEntry[];
   }) => {
     const current = await ensureSignedIn(params.mode === 'drive');
@@ -756,6 +802,7 @@ export function App() {
           profile: activeTaxProfile,
           periodStart: params.periodStart,
           periodEnd: params.periodEnd,
+          bookkeepingMode: params.bookkeepingMode,
         });
         triggerBrowserDownload(res.blob, res.filename);
         await createExportBatch(current.uid, {
@@ -770,7 +817,7 @@ export function App() {
           excelFilename: res.filename,
           pdfFilename: '-',
         });
-        setBanner({ type: 'success', text: `간편장부 엑셀(${res.filename})을 다운로드했습니다.` });
+        setBanner({ type: 'success', text: `세무 신고 엑셀(${res.filename})을 다운로드했습니다.` });
         return;
       }
 
@@ -795,6 +842,7 @@ export function App() {
         profile: activeTaxProfile,
         periodStart: params.periodStart,
         periodEnd: params.periodEnd,
+        bookkeepingMode: params.bookkeepingMode,
       });
 
       if (params.mode === 'zip') {
@@ -920,9 +968,35 @@ export function App() {
     [documents]
   );
 
-  const openCaptureModal = (caseId?: string) => {
+  const bookkeepingObligation = useMemo(
+    () => evaluateBookkeepingObligation(activeTaxProfile, dashboardTotals.income, 'auto'),
+    [activeTaxProfile, dashboardTotals.income]
+  );
+
+  const filteredCases = useMemo(() => {
+    const q = caseKeyword.trim().toLowerCase();
+    return cases.filter((c) => {
+      if (saleTypeFilter !== 'all' && getCaseSaleType(c) !== saleTypeFilter) return false;
+      if (q) {
+        const hay = `${c.caseNumber} ${c.title} ${c.courtName || ''} ${c.metadata.address || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [cases, saleTypeFilter, caseKeyword]);
+
+  const openCaptureModal = (caseId?: string, flow: TransactionFlow = 'expense') => {
     setCaptureInboxItem(null);
+    setEditingLedgerEntry(null);
+    setCaptureInitialFlow(flow);
     setCaptureDefaultCaseId(caseId || selectedCaseId || cases[0]?.id);
+    setCaptureOpen(true);
+  };
+
+  const openEditLedgerEntry = (entry: LedgerEntry) => {
+    setCaptureInboxItem(null);
+    setEditingLedgerEntry(entry);
+    setCaptureDefaultCaseId(entry.caseId);
     setCaptureOpen(true);
   };
 
@@ -956,8 +1030,10 @@ export function App() {
           allEntries={allEntries}
           onSelectBusiness={(bizId) => {
             setActiveBusinessId(bizId);
-            setActiveTab(typeof window !== 'undefined' && window.innerWidth <= 768 ? 'inbox' : 'cases');
+            setActiveTab('cases');
             setSelectedCaseId(null);
+            setSaleTypeFilter('all');
+            setCaseKeyword('');
           }}
           onCreateBusiness={handleCreateBusiness}
           onDeleteBusiness={handleDeleteBusiness}
@@ -979,11 +1055,11 @@ export function App() {
       : activeTab === 'cases'
         ? selectedCase
           ? `${selectedCase.caseNumber} · ${selectedCase.title}`
-          : '경매·공매 낙찰 사건 관리'
+          : '물건 선택 (경매 · 공매 · 일반매매)'
         : activeTab === 'ledger'
-          ? '국세청 간편장부 (자동 기장)'
+          ? '세무 장부 원장 (수입 · 지출 직접기장)'
           : activeTab === 'export'
-            ? '세무사 전달 패키지 내보내기'
+            ? '직접 세무신고 · 복식부기/간편장부 서식'
             : '사업자 세무 · Google Drive 설정';
 
   return (
@@ -994,7 +1070,7 @@ export function App() {
           <div className="brand-mark">낙</div>
           <div>
             <div className="brand-title">낙찰장부</div>
-            <div className="brand-sub">경매 증빙 · 세무 간편장부</div>
+            <div className="brand-sub">셀프 세무기장 · 홈택스 직접신고</div>
           </div>
         </div>
 
@@ -1013,8 +1089,8 @@ export function App() {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-              <span className="tag tag-cyan" style={{ fontSize: 11 }}>
-                현재 사업자
+              <span className={`tag ${bookkeepingObligation.regime === 'double_entry' ? 'tag-amber' : 'tag-cyan'}`} style={{ fontSize: 11 }}>
+                {bookkeepingObligation.regime === 'double_entry' ? '복식부기 대상' : '간편장부 대상'}
               </span>
               <button
                 type="button"
@@ -1026,7 +1102,7 @@ export function App() {
                 }}
               >
                 <ArrowLeftRight size={12} />
-                전환
+                사업자 전환
               </button>
             </div>
             <div style={{ fontWeight: 700, fontSize: 15, lineHeight: 1.3 }}>
@@ -1049,7 +1125,7 @@ export function App() {
             }}
           >
             <FolderKanban size={18} />
-            <span>낙찰 사건함</span>
+            <span>물건 선택 (메인)</span>
             {cases.length > 0 && <span className="nav-badge-count">{cases.length}</span>}
           </button>
           <button
@@ -1069,7 +1145,7 @@ export function App() {
             onClick={() => setActiveTab('ledger')}
           >
             <FileSpreadsheet size={18} />
-            <span>간편장부 원장</span>
+            <span>세무 장부 원장</span>
             {dashboardTotals.warningCount > 0 && (
               <span className="nav-badge">{dashboardTotals.warningCount}</span>
             )}
@@ -1080,7 +1156,7 @@ export function App() {
             onClick={() => setActiveTab('export')}
           >
             <FileArchive size={18} />
-            <span>세무사 전달 패키지</span>
+            <span>직접 세무신고</span>
           </button>
           <button
             type="button"
@@ -1104,7 +1180,7 @@ export function App() {
                   )}
                 </div>
                 <div className="user-meta">
-                  <div className="user-name">{user.displayName || '경매 투자자'}</div>
+                  <div className="user-name">{user.displayName || '사용자'}</div>
                   <div className="user-email">{user.email}</div>
                 </div>
               </div>
@@ -1136,8 +1212,8 @@ export function App() {
             <h1>{pageTitle}</h1>
             <div className="topbar-subtitle">
               {activeBusiness
-                ? `[${activeBusiness.businessName}] 전용 경매·공매 증빙 및 간편장부`
-                : '부동산 · 차량 · 동산 경매·공매 증빙 촬영부터 간편장부 기장 및 세무사 패키지 출력까지'}
+                ? `[${activeBusiness.businessName}] 경매·공매·일반매매 셀프 세무기장 및 홈택스 직접신고`
+                : '경매 · 공매 · 일반매매 증빙 촬영부터 간편장부/복식부기 직접 세무신고까지'}
             </div>
           </div>
           <div className="topbar-actions">
@@ -1159,18 +1235,31 @@ export function App() {
             )}
             <button
               type="button"
-              className="btn btn-secondary"
+              className="btn btn-secondary btn-sm"
               onClick={() => {
                 setEditingCase(null);
                 setCaseModalOpen(true);
               }}
             >
-              <Plus size={16} />
-              새 사건 등록
+              <Plus size={15} />
+              새 물건 등록
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => openCaptureModal()}>
-              <Camera size={16} />
-              서류 촬영 · 자동 기장
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ borderColor: '#16A34A', color: '#15803D' }}
+              onClick={() => openCaptureModal(undefined, 'income')}
+            >
+              <ArrowDownLeft size={15} />
+              수입 기장
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => openCaptureModal(undefined, 'expense')}
+            >
+              <ArrowUpRight size={15} />
+              지출 기장 · 촬영
             </button>
           </div>
         </header>
@@ -1212,18 +1301,35 @@ export function App() {
           {!user && authReady && (
             <div className="alert alert-info">
               <div style={{ flex: 1 }}>
-                <strong>Google 계정으로 로그인하면</strong> 내 사업자별 워크스페이스를 설정하고, 각 사업자마다 완전히 분리된 간편장부와{' '}
-                <strong>Google Drive 전용 폴더</strong>로 자동 보관할 수 있습니다.
+                <strong>Google 계정으로 로그인하면</strong> 내 사업자별 워크스페이스를 설정하고, 물건별 수입·지출 기장부터{' '}
+                <strong>홈택스 직접 세무신고(간편장부·복식부기)</strong>까지 기장료 없이 직접 관리할 수 있습니다.
               </div>
             </div>
           )}
 
-          {/* PC Alert Banner when unbooked mobile photos are waiting */}
+          {/* Double-Entry Obligation Alert when general taxpayer >= 80M or corporate */}
+          {user && activeTab === 'cases' && !selectedCase && bookkeepingObligation.regime === 'double_entry' && (
+            <div className="alert alert-warning" style={{ alignItems: 'center' }}>
+              <Scale size={18} style={{ flexShrink: 0 }} />
+              <div style={{ flex: 1 }}>
+                <strong>{bookkeepingObligation.regimeLabel}:</strong> {bookkeepingObligation.reason}
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setActiveTab('export')}
+              >
+                복식부기 서식 보기
+              </button>
+            </div>
+          )}
+
+          {/* Alert Banner when unbooked mobile photos are waiting */}
           {user && activeTab !== 'inbox' && pendingInboxDocs.length > 0 && (
             <div className="alert alert-warning" style={{ alignItems: 'center' }}>
               <Inbox size={18} style={{ flexShrink: 0 }} />
               <div style={{ flex: 1 }}>
-                모바일에서 전송해 둔 <strong>미정리 증빙 사진 {pendingInboxDocs.length}건</strong>이 있습니다. PC에서 한 번에 OCR 인식·간편장부 기장을 완료하세요.
+                모바일에서 전송해 둔 <strong>미정리 증빙 사진 {pendingInboxDocs.length}건</strong>이 있습니다. PC에서 한 번에 OCR 인식·세무 기장을 완료하세요.
               </div>
               <button
                 type="button"
@@ -1242,6 +1348,8 @@ export function App() {
               pendingDocs={pendingInboxDocs}
               onQuickUploadBatch={handleQuickUploadBatch}
               onProcessInboxDoc={(docItem, dataUrl) => {
+                setEditingLedgerEntry(null);
+                setCaptureInitialFlow('expense');
                 setCaptureInboxItem({ docItem, dataUrl });
                 setCaptureDefaultCaseId(docItem.caseId !== 'inbox' ? docItem.caseId : cases[0]?.id);
                 setCaptureOpen(true);
@@ -1253,7 +1361,7 @@ export function App() {
             />
           )}
 
-          {/* Tab 1: Auction Cases */}
+          {/* Tab 1: Property Selection Main Hub */}
           {activeTab === 'cases' &&
             (selectedCase ? (
               <CaseDetailView
@@ -1267,7 +1375,8 @@ export function App() {
                 }}
                 onDeleteCase={handleDeleteCase}
                 onToggleChecklist={handleToggleChecklist}
-                onOpenCapture={(cid) => openCaptureModal(cid)}
+                onOpenCapture={(cid, flow) => openCaptureModal(cid, flow)}
+                onEditEntry={openEditLedgerEntry}
                 onQuickPostAcquisition={handleQuickPostAcquisition}
                 onPreviewDocument={handlePreviewDocument}
                 onDeleteDocument={(d) => deleteDocumentAndBlob(d)}
@@ -1277,46 +1386,101 @@ export function App() {
               <div>
                 <div className="kpi-grid">
                   <div className="kpi-card">
-                    <div className="kpi-label">관리 중인 낙찰 사건</div>
+                    <div className="kpi-label">관리 중인 물건</div>
                     <div className="kpi-value tabular">{cases.length}건</div>
                     <div className="kpi-sub">
-                      {activeBusiness ? `${activeBusiness.businessName} 소속` : '부동산 · 차량 · 동산 통합'}
+                      {activeBusiness ? `${activeBusiness.businessName} 소속` : '경매 · 공매 · 일반매매 통합'}
+                    </div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-label">누적 수입 (매출 · 수익)</div>
+                    <div className="kpi-value tabular" style={{ color: 'var(--success-text)' }}>
+                      {formatKRW(dashboardTotals.income)}
+                    </div>
+                    <div className="kpi-sub">
+                      {bookkeepingObligation.regime === 'double_entry'
+                        ? '복식부기 의무 대상'
+                        : '간편장부 기준 적용'}
                     </div>
                   </div>
                   <div className="kpi-card">
                     <div className="kpi-label">누적 취득원가 (고정자산)</div>
                     <div className="kpi-value tabular">{formatKRW(dashboardTotals.capital)}</div>
-                    <div className="kpi-sub">낙찰가 · 취득세 · 자본적 지출</div>
+                    <div className="kpi-sub">매입/낙찰가 · 취득세 · 자본적 지출</div>
                   </div>
                   <div className="kpi-card">
-                    <div className="kpi-label">누적 당기비용</div>
+                    <div className="kpi-label">누적 당기비용 / 장부</div>
                     <div className="kpi-value tabular">{formatKRW(dashboardTotals.expense)}</div>
-                    <div className="kpi-sub">수선 · 대출이자 · 관리비</div>
-                  </div>
-                  <div className="kpi-card">
-                    <div className="kpi-label">보관 증빙 / 세무 주의</div>
-                    <div className="kpi-value tabular">
-                      {documents.length}건{' '}
-                      {dashboardTotals.warningCount > 0 && (
-                        <span style={{ fontSize: 14, color: 'var(--accent-amber)' }}>
-                          (주의 {dashboardTotals.warningCount})
-                        </span>
-                      )}
+                    <div className="kpi-sub">
+                      총 {entries.length}건 기장 · 증빙 {documents.length}건
                     </div>
-                    <div className="kpi-sub">간편장부 {entries.length}건 기장됨</div>
                   </div>
                 </div>
+
+                {/* Property Selection Filter Bar */}
+                {cases.length > 0 && (
+                  <div className="filter-bar" style={{ marginBottom: 18 }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {(
+                        [
+                          { id: 'all', label: `전체 물건 (${cases.length})` },
+                          {
+                            id: 'auction',
+                            label: `법원 경매 (${cases.filter((c) => getCaseSaleType(c) === 'auction').length})`,
+                          },
+                          {
+                            id: 'public_sale',
+                            label: `온비드 공매 (${cases.filter((c) => getCaseSaleType(c) === 'public_sale').length})`,
+                          },
+                          {
+                            id: 'general_sale',
+                            label: `일반 매매 (${cases.filter((c) => getCaseSaleType(c) === 'general_sale').length})`,
+                          },
+                        ] as { id: 'all' | SaleType; label: string }[]
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          className={`chip-btn ${saleTypeFilter === f.id ? 'selected' : ''}`}
+                          onClick={() => setSaleTypeFilter(f.id)}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div style={{ position: 'relative', flex: '1 1 200px', maxWidth: 280, marginLeft: 'auto' }}>
+                      <Search
+                        size={15}
+                        style={{
+                          position: 'absolute',
+                          left: 10,
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          color: 'var(--text-muted)',
+                        }}
+                      />
+                      <input
+                        className="input"
+                        style={{ width: '100%', paddingLeft: 32 }}
+                        placeholder="물건명, 관리번호, 주소 검색"
+                        value={caseKeyword}
+                        onChange={(e) => setCaseKeyword(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
 
                 {cases.length === 0 ? (
                   <div className="empty-state">
                     <FolderKanban size={38} color="var(--secondary-text)" />
                     <h3>
                       {activeBusiness
-                        ? `[${activeBusiness.businessName}] 첫 경매·공매 사건을 등록해 보세요`
-                        : 'Google 로그인 후 사업자별 낙찰 사건을 관리해 보세요'}
+                        ? `[${activeBusiness.businessName}] 첫 물건을 등록해 보세요`
+                        : 'Google 로그인 후 사업자별 물건과 세무 장부를 관리해 보세요'}
                     </h3>
                     <p>
-                      경매·공매 사건을 등록하면 진행 체크리스트가 자동 생성되고, 이후 촬영하는 모든 서류와 비용이 이 사업자의 간편장부와 전용 Google Drive 폴더에 정리됩니다.
+                      법원 경매 · 온비드 공매뿐만 아니라 <strong>일반 매매(급매·중개·직거래)</strong> 물건까지 모두 등록해 수입·지출 기장과 홈택스 직접 세무신고를 한 번에 처리할 수 있습니다.
                     </p>
                     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 6 }}>
                       {user ? (
@@ -1329,7 +1493,7 @@ export function App() {
                           }}
                         >
                           <Plus size={16} />
-                          첫 경매·공매 사건 등록하기
+                          첫 물건 등록하기 (경매 · 공매 · 일반매매)
                         </button>
                       ) : (
                         <GoogleAuthButton
@@ -1339,17 +1503,37 @@ export function App() {
                       )}
                     </div>
                   </div>
+                ) : filteredCases.length === 0 ? (
+                  <div className="empty-state">
+                    <h3>조건에 맞는 물건이 없습니다</h3>
+                    <p>검색어나 거래 유형 필터를 변경하거나 새 물건을 등록해 보세요.</p>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        setSaleTypeFilter('all');
+                        setCaseKeyword('');
+                      }}
+                    >
+                      전체 물건 보기
+                    </button>
+                  </div>
                 ) : (
                   <div className="case-grid">
-                    {cases.map((c) => {
+                    {filteredCases.map((c) => {
                       const caseEntries = entries.filter((e) => e.caseId === c.id);
                       const caseDocs = documents.filter((d) => d.caseId === c.id);
                       const spentSum = caseEntries
                         .filter((e) => e.ledgerSection !== 'income')
                         .reduce((acc, e) => acc + e.totalAmount, 0);
+                      const incomeSum = caseEntries
+                        .filter((e) => e.ledgerSection === 'income')
+                        .reduce((acc, e) => acc + e.totalAmount, 0);
                       const doneSteps = c.checklist.filter((i) => i.done).length;
                       const dDay = calculateBalanceDDay(c.balanceDueDate, c.status);
                       const bidRatio = calculateBidRatio(c.winningBidAmount, c.metadata.appraisalAmount);
+                      const cSaleType = getCaseSaleType(c);
+                      const isGeneral = cSaleType === 'general_sale';
                       const AssetIcon =
                         c.assetType === 'real_estate'
                           ? Building2
@@ -1366,7 +1550,8 @@ export function App() {
                           <div className="case-card-top">
                             <div>
                               <div className="case-number">
-                                {c.caseNumber} · {c.courtName || '법원/공매'}
+                                {c.caseNumber}
+                                {c.courtName ? ` · ${c.courtName}` : ''}
                               </div>
                               <h3 className="case-title">{c.title}</h3>
                             </div>
@@ -1378,10 +1563,14 @@ export function App() {
                           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                             <span
                               className={`tag ${
-                                getCaseSaleType(c) === 'public_sale' ? 'tag-yellow' : 'tag-cyan'
+                                isGeneral
+                                  ? 'tag-green'
+                                  : cSaleType === 'public_sale'
+                                    ? 'tag-yellow'
+                                    : 'tag-cyan'
                               }`}
                             >
-                              {SALE_TYPE_LABELS[getCaseSaleType(c)]}
+                              {SALE_TYPE_LABELS[cSaleType]}
                             </span>
                             <span className="tag tag-blue">{ASSET_TYPE_LABELS[c.assetType]}</span>
                             <span className="tag tag-green">{CASE_STATUS_LABELS[c.status]}</span>
@@ -1400,19 +1589,30 @@ export function App() {
                               </span>
                             )}
                             {bidRatio !== null && (
-                              <span className="tag tag-neutral">낙찰가율 {bidRatio}%</span>
+                              <span className="tag tag-neutral">
+                                {isGeneral ? `시세 대비 ${bidRatio}%` : `낙찰가율 ${bidRatio}%`}
+                              </span>
                             )}
                             <span className="tag tag-neutral">{TAX_TYPE_LABELS[c.taxType]}</span>
                           </div>
 
-                          <div className="case-stats">
+                          <div className="case-stats" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
                             <div>
-                              <span className="case-stat-label">낙찰가</span>
+                              <span className="case-stat-label">{isGeneral ? '매매가' : '낙찰가'}</span>
                               <span className="case-stat-val tabular">{formatKRW(c.winningBidAmount)}</span>
                             </div>
                             <div>
-                              <span className="case-stat-label">기장 지출 합계</span>
+                              <span className="case-stat-label">기장 지출</span>
                               <span className="case-stat-val tabular">{formatKRW(spentSum)}</span>
+                            </div>
+                            <div>
+                              <span className="case-stat-label">기장 수입</span>
+                              <span
+                                className="case-stat-val tabular"
+                                style={incomeSum > 0 ? { color: 'var(--success-text)' } : undefined}
+                              >
+                                {formatKRW(incomeSum)}
+                              </span>
                             </div>
                           </div>
 
@@ -1439,22 +1639,25 @@ export function App() {
               </div>
             ))}
 
-          {/* Tab 2: Simplified Ledger */}
+          {/* Tab 2: Simplified / Double-Entry Ledger */}
           {activeTab === 'ledger' && (
             <LedgerView
               entries={entries}
               cases={cases}
               documents={documents}
-              onOpenCapture={() => openCaptureModal()}
+              profile={activeTaxProfile}
+              onOpenCapture={(flow) => openCaptureModal(undefined, flow)}
+              onEditEntry={openEditLedgerEntry}
               onToggleVerified={(entry) =>
                 updateLedgerEntry(entry.id, { isVerified: !entry.isVerified })
               }
               onDeleteEntry={(id) => deleteLedgerEntry(id)}
               onPreviewDocument={handlePreviewDocument}
+              onOpenTaxFiling={() => setActiveTab('export')}
             />
           )}
 
-          {/* Tab 3: Tax Export */}
+          {/* Tab 3: Direct Self-Filing Tax & Package Export */}
           {activeTab === 'export' && (
             <TaxExportView
               entries={entries}
@@ -1489,8 +1692,19 @@ export function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation (5 Tabs — Quick Send first for mobile fieldwork) */}
+      {/* Mobile Bottom Navigation (5 Tabs — 물건선택 메인 first!) */}
       <nav className="mobile-nav" aria-label="모바일 하단 메뉴">
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeTab === 'cases' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('cases');
+            setSelectedCaseId(null);
+          }}
+        >
+          <FolderKanban size={20} />
+          <span>물건선택</span>
+        </button>
         <button
           type="button"
           className={`mobile-nav-btn ${activeTab === 'inbox' ? 'active' : ''}`}
@@ -1501,22 +1715,11 @@ export function App() {
         </button>
         <button
           type="button"
-          className={`mobile-nav-btn ${activeTab === 'cases' ? 'active' : ''}`}
-          onClick={() => {
-            setActiveTab('cases');
-            setSelectedCaseId(null);
-          }}
-        >
-          <FolderKanban size={20} />
-          <span>사건함</span>
-        </button>
-        <button
-          type="button"
           className={`mobile-nav-btn ${activeTab === 'ledger' ? 'active' : ''}`}
           onClick={() => setActiveTab('ledger')}
         >
           <FileSpreadsheet size={20} />
-          <span>간편장부</span>
+          <span>세무장부</span>
         </button>
         <button
           type="button"
@@ -1524,7 +1727,7 @@ export function App() {
           onClick={() => setActiveTab('export')}
         >
           <FileArchive size={20} />
-          <span>세무전달</span>
+          <span>직접신고</span>
         </button>
         <button
           type="button"
@@ -1545,10 +1748,10 @@ export function App() {
             if (typeof window !== 'undefined' && window.innerWidth <= 768) {
               setActiveTab('inbox');
             } else {
-              openCaptureModal();
+              openCaptureModal(undefined, 'expense');
             }
           }}
-          aria-label="현장 서류 촬영 및 간편장부 기장"
+          aria-label="현장 서류 촬영 및 세무 기장"
         >
           <Camera size={18} />
           <span>증빙 촬영</span>
@@ -1572,10 +1775,13 @@ export function App() {
         existingEntries={entries}
         userProfile={activeTaxProfile}
         defaultCaseId={captureDefaultCaseId}
+        initialFlow={captureInitialFlow}
+        editingEntry={editingLedgerEntry}
         initialInboxItem={captureInboxItem}
         onClose={() => {
           setCaptureOpen(false);
           setCaptureInboxItem(null);
+          setEditingLedgerEntry(null);
         }}
         onSave={handleSaveCapture}
       />

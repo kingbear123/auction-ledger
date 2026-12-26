@@ -187,6 +187,16 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
       if (!courtManuallyEdited || !courtName || courtName.includes('지방법원')) {
         setCourtName('한국자산관리공사 (온비드)');
       }
+    } else if (next === 'general_sale') {
+      setAutoMatchedRegion(null);
+      if (courtName === '한국자산관리공사 (온비드)' || courtName.includes('지방법원')) {
+        setCourtName('');
+      }
+      if (!caseNumber.trim()) {
+        const y = new Date().getFullYear();
+        const suffix = String(Date.now()).slice(-4);
+        setCaseNumber(`${y}-매매-${suffix}`);
+      }
     } else {
       const resolved = resolveKoreanCourtByAddress(address);
       if (resolved) {
@@ -341,9 +351,11 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
     e.preventDefault();
     if (!caseNumber.trim() || !title.trim()) {
       setError(
-        saleType === 'public_sale'
-          ? '물건관리번호와 물건 별칭은 필수 입력 항목입니다.'
-          : '사건번호와 물건 별칭은 필수 입력 항목입니다.'
+        saleType === 'general_sale'
+          ? '관리번호(계약번호)와 물건 별칭은 필수 입력 항목입니다.'
+          : saleType === 'public_sale'
+            ? '물건관리번호와 물건 별칭은 필수 입력 항목입니다.'
+            : '사건번호와 물건 별칭은 필수 입력 항목입니다.'
       );
       return;
     }
@@ -408,7 +420,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
     <div className="modal-backdrop" role="presentation">
       <div className="modal-panel" role="dialog" aria-modal="true" aria-labelledby="case-modal-title" style={{ maxWidth: 720 }}>
         <div className="modal-header">
-          <h2 id="case-modal-title">{editingCase ? '낙찰 사건 정보 수정' : '새 경매·공매 낙찰 사건 등록'}</h2>
+          <h2 id="case-modal-title">{editingCase ? '물건 정보 수정' : '새 물건 등록 (경매 · 공매 · 일반매매)'}</h2>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="닫기">
             <X size={18} />
           </button>
@@ -422,8 +434,33 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
               </div>
             )}
 
-            {/* Smart Case Auto-Import: Tab 1 (TankAuction Paste) + Tab 2 (Photo OCR) */}
-            {!editingCase && (
+            {/* 취득 유형 선택: 법원 경매 / 온비드 공매 / 일반 매매 */}
+            <div className="form-field full" style={{ marginBottom: 16 }}>
+              <span className="form-label">취득 · 거래 방식 (경매 / 공매 / 일반매매) *</span>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                {(['auction', 'public_sale', 'general_sale'] as SaleType[]).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`chip-btn ${saleType === st ? 'selected' : ''}`}
+                    style={{ height: 40, padding: '0 20px', fontSize: 14 }}
+                    onClick={() => handleSaleTypeChange(st)}
+                  >
+                    {SALE_TYPE_LABELS[st]}
+                  </button>
+                ))}
+              </div>
+              <span className="field-hint">
+                {saleType === 'auction'
+                  ? '법원 경매는 아래 물건 주소지를 검색·입력하면 관할법원이 자동으로 채워집니다.'
+                  : saleType === 'public_sale'
+                    ? '공매(온비드/캠코)는 물건관리번호와 공매 전용 체크리스트가 적용됩니다.'
+                    : '일반 매매(급매·중개·직거래) 물건도 계약번호와 매매가·계약금 기준으로 간편장부와 세무신고에 동일하게 관리됩니다.'}
+              </span>
+            </div>
+
+            {/* Smart Case Auto-Import: Tab 1 (TankAuction Paste) + Tab 2 (Photo OCR) — shown for 경매/공매 */}
+            {!editingCase && saleType !== 'general_sale' && (
               <div
                 className="card"
                 style={{ padding: 16, marginBottom: 18, background: 'var(--bg-page)', boxShadow: 'none' }}
@@ -579,29 +616,6 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
               </div>
             )}
 
-            {/* 경매 / 공매 선택 */}
-            <div className="form-field full" style={{ marginBottom: 16 }}>
-              <span className="form-label">매각 방식 (경매 / 공매) *</span>
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                {(['auction', 'public_sale'] as SaleType[]).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    className={`chip-btn ${saleType === st ? 'selected' : ''}`}
-                    style={{ height: 40, padding: '0 20px', fontSize: 14 }}
-                    onClick={() => handleSaleTypeChange(st)}
-                  >
-                    {SALE_TYPE_LABELS[st]}
-                  </button>
-                ))}
-              </div>
-              <span className="field-hint">
-                {saleType === 'auction'
-                  ? '법원 경매는 아래 물건 주소지를 검색·입력하면 관할법원이 자동으로 채워집니다.'
-                  : '공매(온비드/캠코)는 물건관리번호와 공매 전용 체크리스트가 적용됩니다.'}
-              </span>
-            </div>
-
             <div className="form-grid">
               <div className="form-field">
                 <label className="form-label" htmlFor="case-asset-type">
@@ -640,7 +654,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                 <span className="field-hint">자동 변경되지 않습니다. 직접 선택해 주세요.</span>
               </div>
 
-              {/* Feature 4: 도로명 주소 검색 팝업 + 관할법원 자동 매칭 */}
+              {/* 도로명 주소 검색 팝업 + 관할법원 자동 매칭 */}
               <div className="form-field full">
                 <label className="form-label" htmlFor="re-address">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
@@ -674,12 +688,38 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
 
               <div className="form-field">
                 <label className="form-label" htmlFor="case-number">
-                  {saleType === 'public_sale' ? '물건관리번호 *' : '사건번호 *'}
+                  <span>
+                    {saleType === 'general_sale'
+                      ? '관리번호 / 계약번호 *'
+                      : saleType === 'public_sale'
+                        ? '물건관리번호 *'
+                        : '사건번호 *'}
+                  </span>
+                  {saleType === 'general_sale' && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ minHeight: 24, padding: '2px 8px', fontSize: 11.5 }}
+                      onClick={() => {
+                        const y = new Date().getFullYear();
+                        const suffix = String(Date.now()).slice(-4);
+                        setCaseNumber(`${y}-매매-${suffix}`);
+                      }}
+                    >
+                      자동생성
+                    </button>
+                  )}
                 </label>
                 <input
                   id="case-number"
                   className="input tabular"
-                  placeholder={saleType === 'public_sale' ? '예: 2026-01234-001' : '예: 2026타경12345'}
+                  placeholder={
+                    saleType === 'general_sale'
+                      ? '예: 2026-매매-001'
+                      : saleType === 'public_sale'
+                        ? '예: 2026-01234-001'
+                        : '예: 2026타경12345'
+                  }
                   value={caseNumber}
                   onChange={(e) => setCaseNumber(e.target.value)}
                   required
@@ -688,7 +728,13 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
 
               <div className="form-field">
                 <label className="form-label" htmlFor="case-court">
-                  <span>{saleType === 'public_sale' ? '공매 집행기관' : '관할법원'}</span>
+                  <span>
+                    {saleType === 'general_sale'
+                      ? '중개업소 / 매도인 (선택)'
+                      : saleType === 'public_sale'
+                        ? '공매 집행기관'
+                        : '관할법원'}
+                  </span>
                   {canRematchCourt && (
                     <button
                       type="button"
@@ -704,9 +750,11 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                   id="case-court"
                   className="input"
                   placeholder={
-                    saleType === 'public_sale'
-                      ? '예: 한국자산관리공사 (온비드)'
-                      : '주소 입력 시 자동 입력 (직접 수정 가능)'
+                    saleType === 'general_sale'
+                      ? '예: OO공인중개사 / 직거래'
+                      : saleType === 'public_sale'
+                        ? '예: 한국자산관리공사 (온비드)'
+                        : '주소 입력 시 자동 입력 (직접 수정 가능)'
                   }
                   value={courtName}
                   onChange={(e) => {
@@ -737,10 +785,10 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                 />
               </div>
 
-              {/* Feature 4: 감정가 + 낙찰가 + 낙찰가율 */}
+              {/* 감정가(시세) + 낙찰가(매매가) + 비율 */}
               <div className="form-field">
                 <label className="form-label" htmlFor="case-appraisal">
-                  감정가 (원, 선택)
+                  {saleType === 'general_sale' ? '시세 / 호가 (원, 선택)' : '감정가 (원, 선택)'}
                 </label>
                 <input
                   id="case-appraisal"
@@ -754,9 +802,11 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
 
               <div className="form-field">
                 <label className="form-label" htmlFor="case-bid-amount">
-                  <span>낙찰가 (원)</span>
+                  <span>{saleType === 'general_sale' ? '매매가 / 취득가 (원)' : '낙찰가 (원)'}</span>
                   {bidRatio !== null && (
-                    <span className="tag tag-cyan">낙찰가율 {bidRatio}%</span>
+                    <span className="tag tag-cyan">
+                      {saleType === 'general_sale' ? `시세 대비 ${bidRatio}%` : `낙찰가율 ${bidRatio}%`}
+                    </span>
                   )}
                 </label>
                 <input
@@ -769,10 +819,10 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                 />
               </div>
 
-              {/* Feature 3: 입찰보증금 10% / 20% 자동계산 & 예상 잔금 */}
+              {/* 입찰보증금(계약금) 10% / 20% 자동계산 & 예상 잔금 */}
               <div className="form-field full">
                 <label className="form-label" htmlFor="case-deposit">
-                  <span>입찰보증금 (원)</span>
+                  <span>{saleType === 'general_sale' ? '계약금 (원)' : '입찰보증금 (원)'}</span>
                   <span style={{ display: 'inline-flex', gap: 6 }}>
                     <button
                       type="button"
@@ -790,7 +840,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                       disabled={bidNum <= 0}
                       onClick={() => setDepositAmount(String(Math.round(bidNum * 0.2)))}
                     >
-                      20% 재매각
+                      {saleType === 'general_sale' ? '20% 계산' : '20% 재매각'}
                     </button>
                   </span>
                 </label>
@@ -804,7 +854,11 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                 />
                 {bidNum > 0 && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginTop: 4, color: 'var(--text-secondary)' }}>
-                    <span>예상 납부 잔금 (낙찰가 - 보증금):</span>
+                    <span>
+                      {saleType === 'general_sale'
+                        ? '예상 납부 잔금 (매매가 - 계약금):'
+                        : '예상 납부 잔금 (낙찰가 - 보증금):'}
+                    </span>
                     <strong className="tabular" style={{ color: 'var(--text-primary)' }}>
                       {formatKRW(remainingBalance)}
                     </strong>
@@ -812,10 +866,14 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                 )}
               </div>
 
-              {/* Feature 1: 낙찰일 + 잔금 납부기한 자동 추천 */}
+              {/* 계약일(낙찰일) + 잔금일 자동 추천 */}
               <div className="form-field">
                 <label className="form-label" htmlFor="case-bid-date">
-                  {saleType === 'public_sale' ? '매각결정일 (낙찰일)' : '낙찰일 (매각기일)'}
+                  {saleType === 'general_sale'
+                    ? '매매 계약일'
+                    : saleType === 'public_sale'
+                      ? '매각결정일 (낙찰일)'
+                      : '낙찰일 (매각기일)'}
                 </label>
                 <input
                   id="case-bid-date"
@@ -828,7 +886,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
 
               <div className="form-field">
                 <label className="form-label" htmlFor="case-balance-date">
-                  <span>잔금 납부기한</span>
+                  <span>{saleType === 'general_sale' ? '잔금 예정일' : '잔금 납부기한'}</span>
                   {estimatedSchedule && (
                     <button
                       type="button"

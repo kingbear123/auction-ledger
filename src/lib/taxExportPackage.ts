@@ -4,11 +4,17 @@ import { PDFDocument } from 'pdf-lib';
 import type { AuctionCase, DocumentBlob, LedgerEntry, UserProfile } from '../types/domain';
 import {
   ASSET_TYPE_LABELS,
+  buildDoubleEntryPackage,
+  buildSelfFilingSummary,
   BUSINESS_TYPE_LABELS,
+  evaluateBookkeepingObligation,
   EVIDENCE_TYPE_LABELS,
   EXPENDITURE_NATURE_LABELS,
   formatKRW,
+  getCaseSaleType,
   PAYMENT_METHOD_LABELS,
+  SALE_TYPE_LABELS,
+  type BookkeepingModeChoice,
 } from './taxBookkeepingEngine';
 
 export interface ExportPackageResult {
@@ -31,8 +37,9 @@ export async function generateSimplifiedLedgerExcel(params: {
   profile: UserProfile | null;
   periodStart: string;
   periodEnd: string;
+  bookkeepingMode?: BookkeepingModeChoice;
 }): Promise<{ blob: Blob; filename: string; totals: { income: number; expense: number; fixedAsset: number } }> {
-  const { entries, cases, profile, periodStart, periodEnd } = params;
+  const { entries, cases, profile, periodStart, periodEnd, bookkeepingMode = 'auto' } = params;
   const caseMap = new Map(cases.map((c) => [c.id, c]));
   const sorted = [...entries].sort((a, b) => {
     const d = a.transactionDate.localeCompare(b.transactionDate);
@@ -53,29 +60,35 @@ export async function generateSimplifiedLedgerExcel(params: {
     pattern: 'solid',
     fgColor: { argb: 'FFECEAE4' },
   };
+  const accentFill: ExcelJS.Fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFFDF4FF' },
+  };
   const headerFont: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
   const numFmt = '#,##0';
 
-  let totalIncome = 0;
-  let totalExpense = 0;
-  let totalFixedAsset = 0;
-  for (const e of sorted) {
-    if (e.ledgerSection === 'income') totalIncome += e.totalAmount;
-    else if (e.ledgerSection === 'expense') totalExpense += e.totalAmount;
-    else totalFixedAsset += e.totalAmount;
-  }
+  const selfSummary = buildSelfFilingSummary(sorted, cases);
+  const totalIncome = selfSummary.totalIncome;
+  const totalExpense = selfSummary.totalExpense;
+  const totalFixedAsset = selfSummary.totalFixedAsset;
+  const obligation = evaluateBookkeepingObligation(profile, totalIncome, bookkeepingMode);
+  const isDoubleEntry = obligation.regime === 'double_entry';
+  const doubleEntry = isDoubleEntry ? buildDoubleEntryPackage(sorted, cases) : null;
 
-  // Sheet 1: 요약 및 세무사 안내
-  const s1 = wb.addWorksheet('01_요약_안내');
+  // Sheet 1: 요약 및 기장의무 판정
+  const s1 = wb.addWorksheet('01_요약_기장의무');
   s1.columns = [
+    { width: 24 },
+    { width: 34 },
     { width: 22 },
-    { width: 32 },
-    { width: 22 },
-    { width: 22 },
+    { width: 26 },
   ];
   s1.mergeCells('A1:D1');
   const titleCell = s1.getCell('A1');
-  titleCell.value = '낙찰장부 — 세무사 전달용 간편장부 요약표';
+  titleCell.value = isDoubleEntry
+    ? '낙찰장부 — 복식부기 표준 세무신고 요약표'
+    : '낙찰장부 — 간편장부 세무신고 요약표';
   titleCell.font = { bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
   titleCell.fill = headerFill;
   titleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
@@ -90,6 +103,12 @@ export async function generateSimplifiedLedgerExcel(params: {
       '사업자등록번호',
       profile?.bizRegNo || '미입력',
     ],
+    [
+      '적용 세무 기장 서식',
+      obligation.regimeLabel,
+      '판정 사유',
+      obligation.reason,
+    ],
   ];
   infoRows.forEach((r, idx) => {
     const row = s1.getRow(idx + 3);
@@ -100,34 +119,196 @@ export async function generateSimplifiedLedgerExcel(params: {
     row.getCell(3).fill = subHeaderFill;
   });
 
-  s1.getRow(7).values = ['구분', '합계 금액 (원)', '건수', '비고'];
-  s1.getRow(7).eachCell((c) => {
+  s1.getRow(8).values = ['구분', '합계 금액 (원)', '건수', '비고'];
+  s1.getRow(8).eachCell((c) => {
     c.fill = headerFill;
     c.font = headerFont;
   });
 
   const summaryData = [
-    ['수입 (매출)', totalIncome, sorted.filter((e) => e.ledgerSection === 'income').length, '임대료·매도대금 등'],
-    ['비용 (필요경비)', totalExpense, sorted.filter((e) => e.ledgerSection === 'expense').length, '당기 수선·이자·관리비 등'],
+    ['수입 (매출 · 수익)', totalIncome, sorted.filter((e) => e.ledgerSection === 'income').length, '매도대금·월세·보증금·배당금 등'],
+    ['비용 (당기 필요경비)', totalExpense, sorted.filter((e) => e.ledgerSection === 'expense').length, '당기 수선·이자·관리비·중개보수 등'],
     [
       '고정자산 증감 (취득원가)',
       totalFixedAsset,
       sorted.filter((e) => e.ledgerSection === 'fixed_asset').length,
-      '낙찰가·취득세·법무사·자본적지출',
+      '매입/낙찰가·취득세·법무사·자본적지출',
+    ],
+    [
+      '예상 납부(환급) 부가가치세',
+      selfSummary.estimatedVatPayable,
+      sorted.filter((e) => e.vatAmount > 0).length,
+      `매출세액 ${formatKRW(selfSummary.vatSalesTax)} - 공제매입세액 ${formatKRW(selfSummary.vatDeductiblePurchaseTax)}`,
     ],
   ];
   summaryData.forEach((d, idx) => {
-    const row = s1.getRow(8 + idx);
+    const row = s1.getRow(9 + idx);
     row.values = d;
     row.getCell(2).numFmt = numFmt;
   });
 
-  s1.getCell('A13').value =
-    '※ 본 장부는 증빙 인식 및 사용자 검수를 기반으로 작성된 세무 신고 보조 초안입니다. 증빙번호(EV-ID)는 함께 제공되는 증빙 합본 PDF 목차 순서와 1:1 일치합니다.';
-  s1.getCell('A13').font = { italic: true, color: { argb: 'FF555555' }, size: 9 };
+  s1.getCell('A15').value =
+    '※ 본 장부는 사용자 기장 및 증빙 인식을 바탕으로 작성된 세무 신고 보조 자료입니다. 최종 홈택스 신고 전 사업자별 업종 코드 및 공제 요건을 확인하시기 바랍니다.';
+  s1.getCell('A15').font = { italic: true, color: { argb: 'FF555555' }, size: 9 };
 
-  // Sheet 2: 국세청 표준 간편장부 + 세무사 확장열
-  const s2 = wb.addWorksheet('02_간편장부');
+  // If Double-Entry regime: add official Double-Entry Journal + Financial Statements + Trial Balance
+  if (isDoubleEntry && doubleEntry) {
+    const sDeJournal = wb.addWorksheet('02_복식부기_분개장');
+    sDeJournal.columns = [
+      { header: '증빙번호', key: 'evidenceCode', width: 14 },
+      { header: '일자', key: 'date', width: 12 },
+      { header: '물건관리번호', key: 'caseNumber', width: 18 },
+      { header: '차/대', key: 'side', width: 8 },
+      { header: '계정코드', key: 'accountCode', width: 10 },
+      { header: '계정과목', key: 'accountName', width: 26 },
+      { header: '구분', key: 'accountClass', width: 8 },
+      { header: '차변금액', key: 'debit', width: 16 },
+      { header: '대변금액', key: 'credit', width: 16 },
+      { header: '적요', key: 'description', width: 32 },
+      { header: '거래처', key: 'counterparty', width: 20 },
+    ];
+    sDeJournal.getRow(1).eachCell((cell) => {
+      cell.fill = headerFill;
+      cell.font = headerFont;
+      cell.alignment = { vertical: 'middle', horizontal: 'center' };
+    });
+    sDeJournal.getRow(1).height = 24;
+
+    for (const jl of doubleEntry.journalLines) {
+      const row = sDeJournal.addRow({
+        evidenceCode: jl.evidenceCode,
+        date: jl.transactionDate,
+        caseNumber: jl.caseNumber,
+        side: jl.side,
+        accountCode: jl.accountCode,
+        accountName: jl.accountName,
+        accountClass: jl.accountClass,
+        debit: jl.debit,
+        credit: jl.credit,
+        description: jl.description,
+        counterparty: jl.counterpartyName || '-',
+      });
+      row.getCell(8).numFmt = numFmt;
+      row.getCell(9).numFmt = numFmt;
+    }
+    const totRow = sDeJournal.addRow({
+      evidenceCode: '합계',
+      date: '',
+      caseNumber: doubleEntry.isBalanced ? '대차일치' : '검토필요',
+      side: '',
+      accountCode: '',
+      accountName: '차변·대변 총계',
+      accountClass: '',
+      debit: doubleEntry.totalDebit,
+      credit: doubleEntry.totalCredit,
+      description: '',
+      counterparty: '',
+    });
+    totRow.eachCell((c) => {
+      c.font = { bold: true };
+      c.fill = accentFill;
+    });
+    totRow.getCell(8).numFmt = numFmt;
+    totRow.getCell(9).numFmt = numFmt;
+
+    // Sheet 3: 표준손익계산서 · 표준재무상태표 요약 · 합계잔액시산표
+    const sFs = wb.addWorksheet('03_표준재무제표_시산표');
+    sFs.columns = [
+      { width: 20 },
+      { width: 12 },
+      { width: 28 },
+      { width: 18 },
+      { width: 18 },
+      { width: 18 },
+      { width: 18 },
+    ];
+
+    sFs.mergeCells('A1:G1');
+    sFs.getCell('A1').value = '1. 표준손익계산서 (복식부기 종합소득세 · 법인세 직접신고용)';
+    sFs.getCell('A1').fill = headerFill;
+    sFs.getCell('A1').font = headerFont;
+    sFs.getRow(1).height = 24;
+
+    let rIdx = 2;
+    sFs.getRow(rIdx).values = ['구분', '계정코드', '계정과목', '금액 (원)'];
+    sFs.getRow(rIdx).eachCell((c) => {
+      c.fill = subHeaderFill;
+      c.font = { bold: true };
+    });
+    rIdx++;
+
+    for (const line of doubleEntry.incomeStatement.lines) {
+      const row = sFs.getRow(rIdx++);
+      row.values = [line.section, line.accountCode, line.accountName, line.amount];
+      row.getCell(4).numFmt = numFmt;
+    }
+    const isTotals: [string, string, number][] = [
+      ['[합계]', '매출액 합계', doubleEntry.incomeStatement.totalRevenue],
+      ['[합계]', '판매비와관리비 합계', doubleEntry.incomeStatement.totalOperatingExpense],
+      ['[손익]', '영업이익', doubleEntry.incomeStatement.operatingProfit],
+      ['[합계]', '영업외수익 합계', doubleEntry.incomeStatement.totalNonOperatingIncome],
+      ['[합계]', '영업외비용 합계', doubleEntry.incomeStatement.totalNonOperatingExpense],
+      ['[최종]', '당기순이익 (과세표준 기초)', doubleEntry.incomeStatement.netIncome],
+    ];
+    for (const [tag, label, val] of isTotals) {
+      const row = sFs.getRow(rIdx++);
+      row.values = [tag, '', label, val];
+      row.font = { bold: true };
+      row.getCell(4).numFmt = numFmt;
+      if (tag === '[최종]') {
+        row.eachCell((c) => {
+          c.fill = accentFill;
+        });
+      }
+    }
+
+    rIdx += 1;
+    sFs.mergeCells(`A${rIdx}:G${rIdx}`);
+    sFs.getCell(`A${rIdx}`).value = '2. 표준재무상태표 당기 증감 요약 (자산 = 부채 + 자본 변동)';
+    sFs.getCell(`A${rIdx}`).fill = headerFill;
+    sFs.getCell(`A${rIdx}`).font = headerFont;
+    rIdx++;
+    sFs.getRow(rIdx).values = ['구분', '계정코드', '계정과목', '당기증감액 (원)'];
+    sFs.getRow(rIdx).eachCell((c) => {
+      c.fill = subHeaderFill;
+      c.font = { bold: true };
+    });
+    rIdx++;
+    for (const line of doubleEntry.balanceSheet.lines) {
+      const row = sFs.getRow(rIdx++);
+      row.values = [line.section, line.accountCode, line.accountName, line.amount];
+      row.getCell(4).numFmt = numFmt;
+    }
+
+    rIdx += 1;
+    sFs.mergeCells(`A${rIdx}:G${rIdx}`);
+    sFs.getCell(`A${rIdx}`).value = '3. 합계잔액시산표 (계정별 차변·대변 합계 및 잔액)';
+    sFs.getCell(`A${rIdx}`).fill = headerFill;
+    sFs.getCell(`A${rIdx}`).font = headerFont;
+    rIdx++;
+    sFs.getRow(rIdx).values = ['분류', '계정코드', '계정과목', '차변합계', '대변합계', '차변잔액', '대변잔액'];
+    sFs.getRow(rIdx).eachCell((c) => {
+      c.fill = subHeaderFill;
+      c.font = { bold: true };
+    });
+    rIdx++;
+    for (const tb of doubleEntry.trialBalance) {
+      const row = sFs.getRow(rIdx++);
+      row.values = [
+        tb.accountClass,
+        tb.accountCode,
+        tb.accountName,
+        tb.debitTotal,
+        tb.creditTotal,
+        tb.debitBalance,
+        tb.creditBalance,
+      ];
+      for (const c of [4, 5, 6, 7]) row.getCell(c).numFmt = numFmt;
+    }
+  }
+
+  // Transaction Ledger Sheet (국세청 표준 간편장부 + 원장)
+  const s2 = wb.addWorksheet(isDoubleEntry ? '04_거래원장_간편장부' : '02_간편장부');
   s2.columns = [
     { header: '증빙번호', key: 'evidenceCode', width: 14 },
     { header: '날짜', key: 'date', width: 12 },
@@ -140,9 +321,10 @@ export async function generateSimplifiedLedgerExcel(params: {
     { header: '고정자산_공급가', key: 'astSupply', width: 16 },
     { header: '고정자산_부가세', key: 'astVat', width: 14 },
     { header: '합계금액', key: 'total', width: 15 },
-    { header: '사건번호', key: 'caseNumber', width: 18 },
+    { header: '물건관리번호', key: 'caseNumber', width: 18 },
+    { header: '거래방식', key: 'saleType', width: 12 },
     { header: '자산유형', key: 'assetType', width: 10 },
-    { header: '세부카테고리', key: 'category', width: 18 },
+    { header: '세부카테고리', key: 'category', width: 20 },
     { header: '적격증빙구분', key: 'evidenceType', width: 16 },
     { header: '결제수단', key: 'paymentMethod', width: 13 },
     { header: '부가세공제', key: 'vatDeductible', width: 11 },
@@ -175,6 +357,7 @@ export async function generateSimplifiedLedgerExcel(params: {
       astVat: e.ledgerSection === 'fixed_asset' ? e.vatAmount : 0,
       total: e.totalAmount,
       caseNumber: c?.caseNumber || '-',
+      saleType: c ? SALE_TYPE_LABELS[getCaseSaleType(c)] : '-',
       assetType: c ? ASSET_TYPE_LABELS[c.assetType] : '-',
       category: e.auctionCategory,
       evidenceType: EVIDENCE_TYPE_LABELS[e.evidenceType],
@@ -188,59 +371,122 @@ export async function generateSimplifiedLedgerExcel(params: {
       row.getCell(colIdx).numFmt = numFmt;
     }
     if (e.warningFlags.length > 0) {
-      row.getCell(19).font = { color: { argb: 'FFB91C1C' }, bold: true };
+      row.getCell(20).font = { color: { argb: 'FFB91C1C' }, bold: true };
     }
   }
 
-  // Sheet 3: 사건별 취득원가 및 필요경비
-  const s3 = wb.addWorksheet('03_사건별_취득원가');
+  // Property Transfer & Cost Sheet
+  const s3 = wb.addWorksheet(isDoubleEntry ? '05_물건별_취득원가_양도' : '03_물건별_취득원가_양도');
   s3.columns = [
-    { header: '사건번호', key: 'caseNumber', width: 20 },
-    { header: '자산유형', key: 'assetType', width: 12 },
+    { header: '관리번호', key: 'caseNumber', width: 20 },
+    { header: '거래방식', key: 'saleType', width: 12 },
+    { header: '자산유형', key: 'assetType', width: 10 },
     { header: '물건명', key: 'title', width: 28 },
-    { header: '기본 낙찰가', key: 'bid', width: 16 },
-    { header: '취득원가·자본적지출(기장)', key: 'cap', width: 22 },
-    { header: '당기비용(기장)', key: 'exp', width: 16 },
-    { header: '수입(기장)', key: 'inc', width: 16 },
-    { header: '건수', key: 'cnt', width: 10 },
+    { header: '취득가·부대비용(인정)', key: 'acq', width: 20 },
+    { header: '자본적지출(인정)', key: 'cap', width: 18 },
+    { header: '수익적지출(참고)', key: 'rev', width: 18 },
+    { header: '매도(양도)대금', key: 'disp', width: 18 },
+    { header: '임대·기타수입', key: 'rent', width: 16 },
+    { header: '예상 양도차익', key: 'gain', width: 18 },
   ];
   s3.getRow(1).eachCell((cell) => {
     cell.fill = headerFill;
     cell.font = headerFont;
   });
 
-  for (const c of cases) {
-    const caseEntries = sorted.filter((e) => e.caseId === c.id);
-    if (caseEntries.length === 0 && cases.length > 1) continue;
-    const capSum = caseEntries
-      .filter((e) => e.ledgerSection === 'fixed_asset')
-      .reduce((acc, e) => acc + e.totalAmount, 0);
-    const expSum = caseEntries
-      .filter((e) => e.ledgerSection === 'expense')
-      .reduce((acc, e) => acc + e.totalAmount, 0);
-    const incSum = caseEntries
-      .filter((e) => e.ledgerSection === 'income')
-      .reduce((acc, e) => acc + e.totalAmount, 0);
+  for (const pt of selfSummary.propertyTransfers) {
+    const c = caseMap.get(pt.caseId);
     const row = s3.addRow({
-      caseNumber: c.caseNumber,
-      assetType: ASSET_TYPE_LABELS[c.assetType],
-      title: c.title,
-      bid: c.winningBidAmount,
-      cap: capSum,
-      exp: expSum,
-      inc: incSum,
-      cnt: caseEntries.length,
+      caseNumber: pt.caseNumber,
+      saleType: pt.saleTypeLabel,
+      assetType: c ? ASSET_TYPE_LABELS[c.assetType] : '-',
+      title: pt.title,
+      acq: pt.acquisitionPrice,
+      cap: pt.capitalRepair,
+      rev: pt.nonDeductibleRevenueRepair,
+      disp: pt.disposalProceeds,
+      rent: pt.rentalAndOtherIncome,
+      gain: pt.disposalProceeds > 0 ? pt.estimatedTransferGain : 0,
     });
-    for (const colIdx of [4, 5, 6, 7]) row.getCell(colIdx).numFmt = numFmt;
+    for (const colIdx of [5, 6, 7, 8, 9, 10]) row.getCell(colIdx).numFmt = numFmt;
   }
 
-  // Sheet 4: 세무사 확인 요청 (경고/미첨부/미검수)
-  const s4 = wb.addWorksheet('04_세무사_확인요청');
+  // Hometax Self-Filing Summary Sheet (직접신고 홈택스 입력표)
+  const sSelf = wb.addWorksheet(isDoubleEntry ? '06_홈택스_부가세_종소세' : '04_홈택스_직접신고요약');
+  sSelf.columns = [
+    { width: 28 },
+    { width: 14 },
+    { width: 18 },
+    { width: 18 },
+    { width: 18 },
+  ];
+  sSelf.mergeCells('A1:E1');
+  sSelf.getCell('A1').value = '홈택스 직접 세무신고용 계정별·부가세 집계표';
+  sSelf.getCell('A1').fill = headerFill;
+  sSelf.getCell('A1').font = headerFont;
+  sSelf.getRow(1).height = 24;
+
+  let sr = 3;
+  sSelf.getRow(sr).values = ['[수입(매출) 계정과목]', '건수', '공급가액', '매출부가세', '합계금액'];
+  sSelf.getRow(sr).eachCell((c) => {
+    c.fill = subHeaderFill;
+    c.font = { bold: true };
+  });
+  sr++;
+  for (const b of selfSummary.incomeBuckets) {
+    const row = sSelf.getRow(sr++);
+    row.values = [b.accountName, b.count, b.supplyAmount, b.vatAmount, b.totalAmount];
+    for (const c of [3, 4, 5]) row.getCell(c).numFmt = numFmt;
+  }
+  const incTot = sSelf.getRow(sr++);
+  incTot.values = ['총수입금액 합계', '', selfSummary.totalIncomeSupply, selfSummary.totalIncomeVat, selfSummary.totalIncome];
+  incTot.font = { bold: true };
+  for (const c of [3, 4, 5]) incTot.getCell(c).numFmt = numFmt;
+
+  sr++;
+  sSelf.getRow(sr).values = ['[당기 필요경비 계정과목]', '건수', '공급가액', '부가세', '합계금액'];
+  sSelf.getRow(sr).eachCell((c) => {
+    c.fill = subHeaderFill;
+    c.font = { bold: true };
+  });
+  sr++;
+  for (const b of selfSummary.expenseBuckets) {
+    const row = sSelf.getRow(sr++);
+    row.values = [b.accountName, b.count, b.supplyAmount, b.vatAmount, b.totalAmount];
+    for (const c of [3, 4, 5]) row.getCell(c).numFmt = numFmt;
+  }
+  const expTot = sSelf.getRow(sr++);
+  expTot.values = ['당기 필요경비 합계', '', selfSummary.totalExpenseSupply, selfSummary.totalExpenseVat, selfSummary.totalExpense];
+  expTot.font = { bold: true };
+  for (const c of [3, 4, 5]) expTot.getCell(c).numFmt = numFmt;
+
+  sr++;
+  sSelf.getRow(sr).values = ['[부가가치세 직접신고 요약]', '', '공급가액', '부가세액', '비고'];
+  sSelf.getRow(sr).eachCell((c) => {
+    c.fill = subHeaderFill;
+    c.font = { bold: true };
+  });
+  sr++;
+  const vatRows: [string, string, number, number, string][] = [
+    ['과세 매출 (매출세액)', '', selfSummary.vatSalesSupply, selfSummary.vatSalesTax, '부가세 입력된 수입 기준'],
+    ['매입세액 공제 가능분', '', selfSummary.vatDeductiblePurchaseSupply, selfSummary.vatDeductiblePurchaseTax, '적격증빙 공제 대상'],
+    ['매입세액 불공제/면세분', '', 0, selfSummary.vatNonDeductiblePurchaseTax, '취득원가·비용 반영'],
+    ['예상 납부(환급) 부가세액', '', 0, selfSummary.estimatedVatPayable, '매출세액 - 공제매입세액'],
+  ];
+  for (const vr of vatRows) {
+    const row = sSelf.getRow(sr++);
+    row.values = vr;
+    row.getCell(3).numFmt = numFmt;
+    row.getCell(4).numFmt = numFmt;
+  }
+
+  // Review Warnings Sheet
+  const s4 = wb.addWorksheet(isDoubleEntry ? '07_세무검토_확인요청' : '05_세무검토_확인요청');
   s4.columns = [
     { header: '증빙번호', key: 'evidenceCode', width: 14 },
     { header: '날짜', key: 'date', width: 12 },
-    { header: '사건번호', key: 'caseNumber', width: 18 },
-    { header: '항목', key: 'category', width: 18 },
+    { header: '관리번호', key: 'caseNumber', width: 18 },
+    { header: '항목', key: 'category', width: 20 },
     { header: '금액', key: 'amount', width: 15 },
     { header: '증빙유형', key: 'evidenceType', width: 16 },
     { header: '검토 사유', key: 'reason', width: 44 },
@@ -271,7 +517,8 @@ export async function generateSimplifiedLedgerExcel(params: {
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  const filename = `낙찰장부_간편장부_${periodStart}_${periodEnd}.xlsx`;
+  const regimePrefix = isDoubleEntry ? '복식부기장부' : '간편장부';
+  const filename = `낙찰장부_${regimePrefix}_${periodStart}_${periodEnd}.xlsx`;
   return {
     blob,
     filename,
@@ -580,6 +827,7 @@ export async function generateFullTaxPackage(params: {
   profile: UserProfile | null;
   periodStart: string;
   periodEnd: string;
+  bookkeepingMode?: BookkeepingModeChoice;
 }): Promise<ExportPackageResult> {
   const excel = await generateSimplifiedLedgerExcel(params);
   const pdf = await generateEvidencePdf(params);
@@ -588,7 +836,7 @@ export async function generateFullTaxPackage(params: {
   zip.file(excel.filename, excel.blob);
   zip.file(pdf.filename, pdf.blob);
   const zipBlob = await zip.generateAsync({ type: 'blob' });
-  const zipFilename = `낙찰장부_세무사전달패키지_${params.periodStart}_${params.periodEnd}.zip`;
+  const zipFilename = `낙찰장부_세무신고패키지_${params.periodStart}_${params.periodEnd}.zip`;
 
   return {
     excelBlob: excel.blob,

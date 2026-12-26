@@ -120,7 +120,7 @@ service cloud.firestore {
           'modelYear', 'vin', 'isNonBusinessPassengerCar',
           'itemDescription', 'quantity', 'storageLocation'
         ])
-        && (!('saleType' in m) || m.saleType in ['auction', 'public_sale'])
+        && (!('saleType' in m) || m.saleType in ['auction', 'public_sale', 'general_sale'])
         && (!('appraisalAmount' in m) || isValidMoney(m.appraisalAmount))
         && isOptionalStr(m, 'address', 200)
         && (!('propertySubtype' in m) || m.propertySubtype in ['apartment', 'villa', 'officetel', 'commercial', 'land', 'other'])

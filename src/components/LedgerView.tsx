@@ -1,39 +1,50 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Camera,
+  ArrowDownLeft,
+  ArrowUpRight,
   CheckCircle2,
+  Edit3,
   ExternalLink,
   Eye,
+  Scale,
   Search,
   Trash2,
 } from 'lucide-react';
-import type { AuctionCase, AuctionDocument, LedgerEntry, LedgerSection } from '../types/domain';
+import type { AuctionCase, AuctionDocument, LedgerEntry, LedgerSection, UserProfile } from '../types/domain';
 import {
+  evaluateBookkeepingObligation,
   EVIDENCE_TYPE_LABELS,
   EXPENDITURE_NATURE_LABELS,
   formatKRW,
   LEDGER_SECTION_LABELS,
+  type TransactionFlow,
 } from '../lib/taxBookkeepingEngine';
 
 interface LedgerViewProps {
   entries: LedgerEntry[];
   cases: AuctionCase[];
   documents: AuctionDocument[];
-  onOpenCapture: () => void;
+  profile?: UserProfile | null;
+  onOpenCapture: (flow?: TransactionFlow) => void;
+  onEditEntry: (entry: LedgerEntry) => void;
   onToggleVerified: (entry: LedgerEntry) => void;
   onDeleteEntry: (entryId: string) => void;
   onPreviewDocument: (docItem: AuctionDocument) => void;
+  onOpenTaxFiling?: () => void;
 }
 
 export const LedgerView: React.FC<LedgerViewProps> = ({
   entries,
   cases,
   documents,
+  profile = null,
   onOpenCapture,
+  onEditEntry,
   onToggleVerified,
   onDeleteEntry,
   onPreviewDocument,
+  onOpenTaxFiling,
 }) => {
   const [caseFilter, setCaseFilter] = useState('all');
   const [sectionFilter, setSectionFilter] = useState<'all' | LedgerSection>('all');
@@ -50,7 +61,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       if (sectionFilter !== 'all' && e.ledgerSection !== sectionFilter) return false;
       if (onlyWarnings && e.warningFlags.length === 0 && e.documentId) return false;
       if (q) {
-        const hay = `${e.evidenceCode} ${e.description} ${e.counterpartyName} ${e.auctionCategory} ${caseMap.get(e.caseId)?.caseNumber || ''}`.toLowerCase();
+        const hay = `${e.evidenceCode} ${e.description} ${e.counterpartyName} ${e.auctionCategory} ${caseMap.get(e.caseId)?.caseNumber || ''} ${caseMap.get(e.caseId)?.title || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -71,13 +82,39 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     return { income, expense, fixedAsset, deductibleVat };
   }, [filtered]);
 
+  const totalAnnualIncome = useMemo(
+    () => entries.filter((e) => e.ledgerSection === 'income').reduce((s, e) => s + e.totalAmount, 0),
+    [entries]
+  );
+
+  const obligation = useMemo(
+    () => evaluateBookkeepingObligation(profile, totalAnnualIncome, 'auto'),
+    [profile, totalAnnualIncome]
+  );
+
   return (
     <div>
+      {obligation.regime === 'double_entry' && (
+        <div className="alert alert-warning" style={{ alignItems: 'center' }}>
+          <Scale size={18} style={{ flexShrink: 0 }} />
+          <div style={{ flex: 1 }}>
+            <strong>{obligation.regimeLabel}:</strong> {obligation.reason}
+          </div>
+          {onOpenTaxFiling && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={onOpenTaxFiling}>
+              복식부기 서식 보기
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="kpi-grid">
         <div className="kpi-card">
-          <div className="kpi-label">수입 (매출)</div>
-          <div className="kpi-value tabular">{formatKRW(totals.income)}</div>
-          <div className="kpi-sub">조회 기간·필터 합계</div>
+          <div className="kpi-label">수입 (매출 · 수익)</div>
+          <div className="kpi-value tabular" style={{ color: 'var(--success-text)' }}>
+            {formatKRW(totals.income)}
+          </div>
+          <div className="kpi-sub">매도·월세·보증금·배당·기타수입</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">비용 (당기 경비)</div>
@@ -87,11 +124,11 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         <div className="kpi-card">
           <div className="kpi-label">고정자산 증감 (취득원가)</div>
           <div className="kpi-value tabular">{formatKRW(totals.fixedAsset)}</div>
-          <div className="kpi-sub">낙찰가·취득세·자본적지출</div>
+          <div className="kpi-sub">매입/낙찰가·취득세·자본적지출</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">부가세 매입공제 대상</div>
-          <div className="kpi-value tabular" style={{ color: 'var(--success-text)' }}>
+          <div className="kpi-value tabular" style={{ color: 'var(--secondary-text)' }}>
             {formatKRW(totals.deductibleVat)}
           </div>
           <div className="kpi-sub">과세자산 적격증빙 기준</div>
@@ -99,7 +136,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       </div>
 
       <div className="filter-bar">
-        <div style={{ position: 'relative', flex: '1 1 220px', maxWidth: 320 }}>
+        <div style={{ position: 'relative', flex: '1 1 200px', maxWidth: 300 }}>
           <Search
             size={15}
             style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
@@ -107,14 +144,14 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           <input
             className="input"
             style={{ width: '100%', paddingLeft: 32 }}
-            placeholder="증빙번호, 적요, 거래처, 사건번호 검색"
+            placeholder="증빙번호, 적요, 거래처, 물건명 검색"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
           />
         </div>
 
         <select className="select" value={caseFilter} onChange={(e) => setCaseFilter(e.target.value)}>
-          <option value="all">전체 사건</option>
+          <option value="all">전체 물건</option>
           {cases.map((c) => (
             <option key={c.id} value={c.id}>
               [{c.caseNumber}] {c.title}
@@ -141,30 +178,55 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             checked={onlyWarnings}
             onChange={(e) => setOnlyWarnings(e.target.checked)}
           />
-          세무 검토 필요 건만 보기
+          세무 검토 필요 건만
         </label>
 
-        <button
-          type="button"
-          className="btn btn-primary btn-sm"
-          style={{ marginLeft: 'auto' }}
-          onClick={onOpenCapture}
-        >
-          <Camera size={15} />
-          증빙 촬영·기장
-        </button>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            style={{ borderColor: '#16A34A', color: '#15803D' }}
+            onClick={() => onOpenCapture('income')}
+          >
+            <ArrowDownLeft size={15} />
+            수입 기장
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => onOpenCapture('expense')}
+          >
+            <ArrowUpRight size={15} />
+            지출 기장 · 촬영
+          </button>
+        </div>
       </div>
 
       {filtered.length === 0 ? (
         <div className="empty-state">
-          <h3>조회된 간편장부 내역이 없습니다</h3>
+          <h3>조회된 장부 내역이 없습니다</h3>
           <p>
-            현장에서 영수증이나 고지서를 촬영하면 자동으로 거래일자·거래처·금액·세무 분류가 채워져 간편장부에 기장됩니다.
+            수입 또는 지출을 선택해 직접 세무 기장하거나, 영수증·고지서를 촬영해 자동으로 장부에 기록해 보세요.
           </p>
-          <button type="button" className="btn btn-primary" onClick={onOpenCapture}>
-            <Camera size={16} />
-            증빙 촬영하고 자동 기장하기
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onOpenCapture('expense')}
+            >
+              <ArrowUpRight size={16} />
+              지출 기장 · 촬영하기
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ borderColor: '#16A34A', color: '#15803D' }}
+              onClick={() => onOpenCapture('income')}
+            >
+              <ArrowDownLeft size={16} />
+              수입 기장하기
+            </button>
+          </div>
         </div>
       ) : (
         <div className="table-wrap">
@@ -173,13 +235,13 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
               <tr>
                 <th>증빙번호</th>
                 <th>날짜</th>
-                <th>사건 / 구분</th>
+                <th>물건 / 세부항목</th>
                 <th>거래내용(적요) · 거래처</th>
                 <th>증빙 · 성격</th>
                 <th className="num-col">수입</th>
                 <th className="num-col">비용</th>
                 <th className="num-col">고정자산(원가)</th>
-                <th>검수 / 원본</th>
+                <th>관리</th>
               </tr>
             </thead>
             <tbody>
@@ -193,7 +255,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                     </td>
                     <td className="tabular">{entry.transactionDate}</td>
                     <td>
-                      <div style={{ fontSize: 12, fontWeight: 600 }}>{c?.caseNumber || '-'}</div>
+                      <div style={{ fontSize: 12, fontWeight: 600 }}>{c?.title || c?.caseNumber || '-'}</div>
                       <span
                         className={`tag ${
                           entry.ledgerSection === 'income'
@@ -267,6 +329,14 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                             color={entry.isVerified ? 'var(--success)' : 'var(--text-muted)'}
                           />
                         </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onEditEntry(entry)}
+                          title="항목 수정"
+                        >
+                          <Edit3 size={14} />
+                        </button>
                         {docItem?.blobId && (
                           <button
                             type="button"
@@ -307,8 +377,9 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       )}
 
       <p style={{ marginTop: 14, fontSize: 12, color: 'var(--text-muted)' }}>
-        ※ 본 간편장부는 자동 인식 및 사용자 검수를 바탕으로 작성된 참고용 초안이며, 최종 세무서 신고 전 세무 전문가의 검토를 권장합니다.
+        ※ 본 장부는 사용자 기장 및 증빙 인식을 바탕으로 작성된 세무 신고 보조 자료이며, 매출 8,000만 원 이상 일반과세자 및 법인사업자는 [세무신고 · 직접기장] 탭에서 복식부기 표준 서식을 확인하실 수 있습니다.
       </p>
     </div>
   );
 };
+

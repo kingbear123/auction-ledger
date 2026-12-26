@@ -1,5 +1,5 @@
 export type AssetType = 'real_estate' | 'vehicle' | 'movable' | 'other';
-export type SaleType = 'auction' | 'public_sale';
+export type SaleType = 'auction' | 'public_sale' | 'general_sale';
 export type TaxType = 'taxable' | 'exempt' | 'mixed';
 export type BusinessType =
   | 'general'
