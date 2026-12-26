@@ -1,0 +1,181 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Root Profile",
+      "description": "Per-user root Google Drive archive settings and default profile",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "businessType": { "type": "string", "enum": ["general", "simplified", "exempt", "individual"] },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "ownerName": { "type": "string", "maxLength": 80 },
+        "bizRegNo": { "type": "string", "maxLength": 20 },
+        "driveRootFolderId": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "businessType", "updatedAt"]
+    },
+    "BusinessEntity": {
+      "title": "Business Workspace Entity",
+      "description": "Independent business entity (사업자) owned by a Google user with its own isolated ledger and Google Drive folder",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "ownerName": { "type": "string", "maxLength": 80 },
+        "bizRegNo": { "type": "string", "maxLength": 20 },
+        "businessType": { "type": "string", "enum": ["general", "simplified", "exempt", "individual"] },
+        "memo": { "type": "string", "maxLength": 300 },
+        "driveFolderId": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "businessName", "businessType", "createdAt", "updatedAt"]
+    },
+    "AuctionCase": {
+      "title": "Auction Case",
+      "description": "Won auction or public sale asset record scoped to a business entity",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "assetType": { "type": "string", "enum": ["real_estate", "vehicle", "movable", "other"] },
+        "caseNumber": { "type": "string", "maxLength": 80 },
+        "courtName": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 160 },
+        "taxType": { "type": "string", "enum": ["taxable", "exempt", "mixed"] },
+        "winningBidAmount": { "type": "number" },
+        "depositAmount": { "type": "number" },
+        "bidDate": { "type": "string", "maxLength": 20 },
+        "balanceDueDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["won", "balance_paid", "transfer_eviction", "repairing", "holding", "sold"] },
+        "driveFolderId": { "type": "string", "maxLength": 200 },
+        "metadata": { "type": "object" },
+        "checklist": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "assetType", "caseNumber", "title", "taxType", "winningBidAmount", "status", "createdAt", "updatedAt"]
+    },
+    "AuctionDocument": {
+      "title": "Auction Document Metadata",
+      "description": "Uploaded photo or document metadata, OCR summary, and Google Drive link",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "caseId": { "type": "string", "maxLength": 128 },
+        "docCategory": { "type": "string", "enum": ["auction_legal", "tax_registration", "eviction", "repair", "holding_finance", "etc"] },
+        "originalFilename": { "type": "string", "maxLength": 255 },
+        "mimeType": { "type": "string", "maxLength": 80 },
+        "driveFileId": { "type": "string", "maxLength": 200 },
+        "driveWebUrl": { "type": "string", "maxLength": 500 },
+        "ocrStatus": { "type": "string", "enum": ["pending", "done", "failed", "manual"] },
+        "ocrConfidence": { "type": "number" },
+        "ocrSummary": { "type": "string", "maxLength": 2000 },
+        "blobId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "caseId", "docCategory", "originalFilename", "mimeType", "ocrStatus", "createdAt"]
+    },
+    "DocumentBlob": {
+      "title": "Compressed Document Image Blob",
+      "description": "Compressed image data URL stored separately for fast listing and reliable PDF evidence compilation",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "caseId": { "type": "string", "maxLength": 128 },
+        "dataUrl": { "type": "string", "maxLength": 900000 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/jpg", "image/png", "image/webp"] },
+        "byteSize": { "type": "integer" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "documentId", "caseId", "dataUrl", "mimeType", "byteSize", "createdAt"]
+    },
+    "LedgerEntry": {
+      "title": "Simplified Tax Ledger Entry",
+      "description": "Korean NTS simplified bookkeeping (간편장부) entry scoped to a business entity and auction case",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "caseId": { "type": "string", "maxLength": 128 },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "evidenceCode": { "type": "string", "maxLength": 40 },
+        "transactionDate": { "type": "string", "maxLength": 20 },
+        "ledgerSection": { "type": "string", "enum": ["income", "expense", "fixed_asset"] },
+        "auctionCategory": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "counterpartyName": { "type": "string", "maxLength": 120 },
+        "counterpartyBizNo": { "type": "string", "maxLength": 30 },
+        "supplyAmount": { "type": "number" },
+        "vatAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["card", "transfer", "cash", "court", "other"] },
+        "evidenceType": { "type": "string", "enum": ["tax_invoice", "invoice", "credit_card", "cash_receipt", "tax_notice", "transfer_agreement", "simple_receipt", "none"] },
+        "isVatDeductible": { "type": "boolean" },
+        "expenditureNature": { "type": "string", "enum": ["acquisition", "capital", "revenue", "operating", "income"] },
+        "warningFlags": { "type": "array" },
+        "isVerified": { "type": "boolean" },
+        "memo": { "type": "string", "maxLength": 500 },
+        "driveWebUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "caseId", "evidenceCode", "transactionDate", "ledgerSection", "auctionCategory", "description", "supplyAmount", "vatAmount", "totalAmount", "paymentMethod", "evidenceType", "isVatDeductible", "expenditureNature", "isVerified", "createdAt", "updatedAt"]
+    },
+    "ExportBatch": {
+      "title": "Tax Accountant Export Batch",
+      "description": "History of generated Excel simplified ledger and PDF evidence compilation packages per business",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "periodStart": { "type": "string", "maxLength": 20 },
+        "periodEnd": { "type": "string", "maxLength": 20 },
+        "caseIdFilter": { "type": "string", "maxLength": 128 },
+        "entryCount": { "type": "integer" },
+        "totalIncome": { "type": "number" },
+        "totalExpense": { "type": "number" },
+        "totalFixedAsset": { "type": "number" },
+        "excelFilename": { "type": "string", "maxLength": 200 },
+        "pdfFilename": { "type": "string", "maxLength": 200 },
+        "excelDriveUrl": { "type": "string", "maxLength": 500 },
+        "pdfDriveUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "periodStart", "periodEnd", "entryCount", "totalIncome", "totalExpense", "totalFixedAsset", "excelFilename", "pdfFilename", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/user_profiles/{uid}": {
+      "schema": "UserProfile",
+      "description": "User root Drive settings"
+    },
+    "/business_entities/{businessId}": {
+      "schema": "BusinessEntity",
+      "description": "Multi-business workspaces owned by each Google user"
+    },
+    "/auction_cases/{caseId}": {
+      "schema": "AuctionCase",
+      "description": "User auction and public sale cases scoped by businessId"
+    },
+    "/documents/{docId}": {
+      "schema": "AuctionDocument",
+      "description": "Uploaded auction documents and receipts metadata"
+    },
+    "/document_blobs/{blobId}": {
+      "schema": "DocumentBlob",
+      "description": "Compressed image blobs for receipt viewing and PDF generation"
+    },
+    "/ledger_entries/{entryId}": {
+      "schema": "LedgerEntry",
+      "description": "Simplified bookkeeping (간편장부) entries scoped by businessId"
+    },
+    "/export_batches/{batchId}": {
+      "schema": "ExportBatch",
+      "description": "Generated tax accountant export package history scoped by businessId"
+    }
+  }
+}

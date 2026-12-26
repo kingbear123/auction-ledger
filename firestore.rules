@@ -1,0 +1,372 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection user_profiles (ID: {uid}) -> ownerId: string (immutable, == uid), businessType: enum, businessName/ownerName/bizRegNo/driveRootFolderId: optional string, updatedAt: string
+// - Collection business_entities (ID: auto) -> ownerId: string (immutable), businessName: string (1..120), ownerName: string (0..80), bizRegNo: string (0..20), businessType: enum, memo: string (0..300), driveFolderId: optional string, createdAt/updatedAt: string
+// - Collection auction_cases (ID: auto) -> ownerId: string (immutable), businessId: optional string (FK to business_entities), assetType/taxType/status: enum, caseNumber/courtName/title/bidDate/balanceDueDate: string, winningBidAmount/depositAmount: number, driveFolderId: optional string, metadata: validated map (13 allowlisted keys), checklist: list (<=30), createdAt/updatedAt: string
+// - Collection documents (ID: auto) -> ownerId: string (immutable), businessId: optional string (FK), caseId: string (immutable FK to auction_cases), docCategory/ocrStatus: enum, originalFilename/mimeType/ocrSummary: string, driveFileId/driveWebUrl/blobId: optional string, ocrConfidence: number (0..1), createdAt: string
+// - Collection document_blobs (ID: auto) -> ownerId: string (immutable), documentId/caseId: string (FK to auction_cases), dataUrl: data:image/* string (<=900000), mimeType: image enum, byteSize: int (1..900000), createdAt: string
+// - Collection ledger_entries (ID: auto) -> ownerId: string (immutable), businessId: optional string (FK), caseId: string (immutable FK), documentId/driveWebUrl: optional string, evidenceCode/transactionDate/auctionCategory/description/counterpartyName/counterpartyBizNo/memo: string, ledgerSection/paymentMethod/evidenceType/expenditureNature: enum, supplyAmount/vatAmount/totalAmount: number (>=0), isVatDeductible/isVerified: bool, warningFlags: list (<=10), createdAt/updatedAt: string
+// - Collection export_batches (ID: auto) -> ownerId: string (immutable), businessId: optional string (FK), periodStart/periodEnd/caseIdFilter/excelFilename/pdfFilename: string, excelDriveUrl/pdfDriveUrl: optional url, entryCount: int, totalIncome/totalExpense/totalFixedAsset: number, createdAt: string
+//
+// Access Matrix:
+// - user_profiles/{uid}: get/delete -> owner (uid); list -> denied; create/update -> owner with schema validation & immutable ownerId
+// - business_entities/{businessId}: get/list/delete -> owner; create/update -> owner with schema validation & immutable ownerId/createdAt
+// - auction_cases/{caseId}: get/list/delete -> owner; create -> owner (+ ownsBusiness if businessId set) + schema; update -> owner + immutable ownerId/createdAt
+// - documents/{docId}: get/list/delete -> owner; create -> owner owning parent caseId (+ ownsBusiness if businessId set) + schema; update -> owner + immutable ownerId/caseId/createdAt
+// - document_blobs/{blobId}: get/list/delete -> owner; create -> owner owning parent caseId + schema; update -> denied (immutable)
+// - ledger_entries/{entryId}: get/list/delete -> owner; create -> owner owning parent caseId (+ ownsBusiness if businessId set) + schema; update -> owner + immutable ownerId/caseId/createdAt
+// - export_batches/{batchId}: get/list/delete -> owner; create -> owner (+ ownsBusiness if businessId set + ownsCase if caseIdFilter != 'all') + schema; update -> denied (immutable)
+// - All other paths: denied by default
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isResourceOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function isRequestOwner() {
+      return isAuthenticated() && request.resource.data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalUrl(data, field) {
+      return !(field in data)
+        || (data[field] is string && data[field].size() == 0)
+        || (data[field] is string && data[field].size() <= 500 && data[field].matches('^https://.*'));
+    }
+
+    function isValidMoney(val) {
+      return val is number && val >= 0 && val <= 1000000000000;
+    }
+
+    function ownsBusiness(businessId) {
+      return isValidStr(businessId, 1, 128)
+        && exists(/databases/$(database)/documents/business_entities/$(businessId))
+        && get(/databases/$(database)/documents/business_entities/$(businessId)).data.ownerId == request.auth.uid;
+    }
+
+    function optionalBusinessOwned(data) {
+      return !('businessId' in data)
+        || (data.businessId is string && data.businessId.size() == 0)
+        || ownsBusiness(data.businessId);
+    }
+
+    function ownsCase(caseId) {
+      return isValidStr(caseId, 1, 128)
+        && exists(/databases/$(database)/documents/auction_cases/$(caseId))
+        && get(/databases/$(database)/documents/auction_cases/$(caseId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['ownerId', 'businessType', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'businessType', 'businessName', 'ownerName',
+          'bizRegNo', 'driveRootFolderId', 'updatedAt'
+        ])
+        && isValidStr(data.ownerId, 1, 128)
+        && data.businessType in ['general', 'simplified', 'exempt', 'individual']
+        && isOptionalStr(data, 'businessName', 120)
+        && isOptionalStr(data, 'ownerName', 80)
+        && isOptionalStr(data, 'bizRegNo', 20)
+        && isOptionalStr(data, 'driveRootFolderId', 200)
+        && isValidStr(data.updatedAt, 10, 40);
+    }
+
+    function isValidBusinessEntity(data) {
+      return data.keys().hasAll([
+        'ownerId', 'businessName', 'ownerName', 'bizRegNo',
+        'businessType', 'memo', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'ownerId', 'businessName', 'ownerName', 'bizRegNo',
+          'businessType', 'memo', 'driveFolderId', 'createdAt', 'updatedAt'
+        ])
+        && isValidStr(data.ownerId, 1, 128)
+        && isValidStr(data.businessName, 1, 120)
+        && isValidStr(data.ownerName, 0, 80)
+        && isValidStr(data.bizRegNo, 0, 20)
+        && data.businessType in ['general', 'simplified', 'exempt', 'individual']
+        && isValidStr(data.memo, 0, 300)
+        && isOptionalStr(data, 'driveFolderId', 200)
+        && isValidStr(data.createdAt, 10, 40)
+        && isValidStr(data.updatedAt, 10, 40);
+    }
+
+    function isValidCaseMetadata(m) {
+      return m is map
+        && m.keys().hasOnly([
+          'saleType', 'appraisalAmount', 'address', 'propertySubtype',
+          'exclusiveAreaSqm', 'acquisitionPurpose', 'plateNumber',
+          'modelYear', 'vin', 'isNonBusinessPassengerCar',
+          'itemDescription', 'quantity', 'storageLocation'
+        ])
+        && (!('saleType' in m) || m.saleType in ['auction', 'public_sale'])
+        && (!('appraisalAmount' in m) || isValidMoney(m.appraisalAmount))
+        && isOptionalStr(m, 'address', 200)
+        && (!('propertySubtype' in m) || m.propertySubtype in ['apartment', 'villa', 'officetel', 'commercial', 'land', 'other'])
+        && (!('exclusiveAreaSqm' in m) || (m.exclusiveAreaSqm is number && m.exclusiveAreaSqm >= 0 && m.exclusiveAreaSqm <= 1000000))
+        && (!('acquisitionPurpose' in m) || m.acquisitionPurpose in ['trading', 'rental', 'self_use'])
+        && isOptionalStr(m, 'plateNumber', 30)
+        && isOptionalStr(m, 'modelYear', 30)
+        && isOptionalStr(m, 'vin', 40)
+        && (!('isNonBusinessPassengerCar' in m) || m.isNonBusinessPassengerCar is bool)
+        && isOptionalStr(m, 'itemDescription', 200)
+        && (!('quantity' in m) || (m.quantity is int && m.quantity >= 0 && m.quantity <= 1000000))
+        && isOptionalStr(m, 'storageLocation', 200);
+    }
+
+    function isValidAuctionCase(data) {
+      return data.keys().hasAll([
+        'ownerId', 'assetType', 'caseNumber', 'title', 'taxType',
+        'winningBidAmount', 'status', 'metadata', 'checklist', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'ownerId', 'businessId', 'assetType', 'caseNumber', 'courtName', 'title', 'taxType',
+          'winningBidAmount', 'depositAmount', 'bidDate', 'balanceDueDate',
+          'status', 'driveFolderId', 'metadata', 'checklist', 'createdAt', 'updatedAt'
+        ])
+        && isValidStr(data.ownerId, 1, 128)
+        && isOptionalStr(data, 'businessId', 128)
+        && data.assetType in ['real_estate', 'vehicle', 'movable', 'other']
+        && isValidStr(data.caseNumber, 1, 80)
+        && isOptionalStr(data, 'courtName', 80)
+        && isValidStr(data.title, 1, 160)
+        && data.taxType in ['taxable', 'exempt', 'mixed']
+        && isValidMoney(data.winningBidAmount)
+        && (!('depositAmount' in data) || isValidMoney(data.depositAmount))
+        && isOptionalStr(data, 'bidDate', 20)
+        && isOptionalStr(data, 'balanceDueDate', 20)
+        && data.status in ['won', 'balance_paid', 'transfer_eviction', 'repairing', 'holding', 'sold']
+        && isOptionalStr(data, 'driveFolderId', 200)
+        && isValidCaseMetadata(data.metadata)
+        && data.checklist is list
+        && data.checklist.size() <= 30
+        && isValidStr(data.createdAt, 10, 40)
+        && isValidStr(data.updatedAt, 10, 40);
+    }
+
+    function isValidDocument(data) {
+      return data.keys().hasAll([
+        'ownerId', 'caseId', 'docCategory', 'originalFilename',
+        'mimeType', 'ocrStatus', 'ocrConfidence', 'ocrSummary', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'ownerId', 'businessId', 'caseId', 'docCategory', 'originalFilename', 'mimeType',
+          'driveFileId', 'driveWebUrl', 'ocrStatus', 'ocrConfidence',
+          'ocrSummary', 'blobId', 'createdAt'
+        ])
+        && isValidStr(data.ownerId, 1, 128)
+        && isOptionalStr(data, 'businessId', 128)
+        && isValidStr(data.caseId, 1, 128)
+        && data.docCategory in ['auction_legal', 'tax_registration', 'eviction', 'repair', 'holding_finance', 'etc']
+        && isValidStr(data.originalFilename, 1, 255)
+        && isValidStr(data.mimeType, 1, 80)
+        && isOptionalStr(data, 'driveFileId', 200)
+        && isOptionalUrl(data, 'driveWebUrl')
+        && data.ocrStatus in ['pending', 'done', 'failed', 'manual']
+        && data.ocrConfidence is number
+        && data.ocrConfidence >= 0
+        && data.ocrConfidence <= 1
+        && isValidStr(data.ocrSummary, 0, 2000)
+        && isOptionalStr(data, 'blobId', 128)
+        && isValidStr(data.createdAt, 10, 40);
+    }
+
+    function isValidDocumentBlob(data) {
+      return data.keys().hasAll([
+        'ownerId', 'documentId', 'caseId', 'dataUrl', 'mimeType', 'byteSize', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'ownerId', 'documentId', 'caseId', 'dataUrl', 'mimeType', 'byteSize', 'createdAt'
+        ])
+        && isValidStr(data.ownerId, 1, 128)
+        && isValidStr(data.documentId, 1, 128)
+        && isValidStr(data.caseId, 1, 128)
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 30
+        && data.dataUrl.size() <= 900000
+        && data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,.*')
+        && data.mimeType in ['image/jpeg', 'image/jpg', 'image/png', 'image/webp']
+        && data.byteSize is int
+        && data.byteSize >= 1
+        && data.byteSize <= 900000
+        && isValidStr(data.createdAt, 10, 40);
+    }
+
+    function isValidLedgerEntry(data) {
+      return data.keys().hasAll([
+        'ownerId', 'caseId', 'evidenceCode', 'transactionDate', 'ledgerSection',
+        'auctionCategory', 'description', 'counterpartyName', 'counterpartyBizNo',
+        'supplyAmount', 'vatAmount', 'totalAmount', 'paymentMethod', 'evidenceType',
+        'isVatDeductible', 'expenditureNature', 'warningFlags', 'isVerified',
+        'memo', 'createdAt', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'ownerId', 'businessId', 'caseId', 'documentId', 'evidenceCode', 'transactionDate',
+          'ledgerSection', 'auctionCategory', 'description', 'counterpartyName',
+          'counterpartyBizNo', 'supplyAmount', 'vatAmount', 'totalAmount',
+          'paymentMethod', 'evidenceType', 'isVatDeductible', 'expenditureNature',
+          'warningFlags', 'isVerified', 'memo', 'driveWebUrl', 'createdAt', 'updatedAt'
+        ])
+        && isValidStr(data.ownerId, 1, 128)
+        && isOptionalStr(data, 'businessId', 128)
+        && isValidStr(data.caseId, 1, 128)
+        && isOptionalStr(data, 'documentId', 128)
+        && isValidStr(data.evidenceCode, 1, 40)
+        && isValidStr(data.transactionDate, 8, 20)
+        && data.ledgerSection in ['income', 'expense', 'fixed_asset']
+        && isValidStr(data.auctionCategory, 1, 80)
+        && isValidStr(data.description, 1, 240)
+        && isValidStr(data.counterpartyName, 0, 120)
+        && isValidStr(data.counterpartyBizNo, 0, 30)
+        && isValidMoney(data.supplyAmount)
+        && isValidMoney(data.vatAmount)
+        && isValidMoney(data.totalAmount)
+        && data.paymentMethod in ['card', 'transfer', 'cash', 'court', 'other']
+        && data.evidenceType in [
+          'tax_invoice', 'invoice', 'credit_card', 'cash_receipt',
+          'tax_notice', 'transfer_agreement', 'simple_receipt', 'none'
+        ]
+        && data.isVatDeductible is bool
+        && data.expenditureNature in ['acquisition', 'capital', 'revenue', 'operating', 'income']
+        && data.warningFlags is list
+        && data.warningFlags.size() <= 10
+        && data.isVerified is bool
+        && isValidStr(data.memo, 0, 500)
+        && isOptionalUrl(data, 'driveWebUrl')
+        && isValidStr(data.createdAt, 10, 40)
+        && isValidStr(data.updatedAt, 10, 40);
+    }
+
+    function isValidExportBatch(data) {
+      return data.keys().hasAll([
+        'ownerId', 'periodStart', 'periodEnd', 'caseIdFilter', 'entryCount',
+        'totalIncome', 'totalExpense', 'totalFixedAsset',
+        'excelFilename', 'pdfFilename', 'createdAt'
+      ])
+        && data.keys().hasOnly([
+          'ownerId', 'businessId', 'periodStart', 'periodEnd', 'caseIdFilter', 'entryCount',
+          'totalIncome', 'totalExpense', 'totalFixedAsset',
+          'excelFilename', 'pdfFilename', 'excelDriveUrl', 'pdfDriveUrl', 'createdAt'
+        ])
+        && isValidStr(data.ownerId, 1, 128)
+        && isOptionalStr(data, 'businessId', 128)
+        && isValidStr(data.periodStart, 8, 20)
+        && isValidStr(data.periodEnd, 8, 20)
+        && isValidStr(data.caseIdFilter, 1, 128)
+        && data.entryCount is int
+        && data.entryCount >= 0
+        && data.entryCount <= 100000
+        && isValidMoney(data.totalIncome)
+        && isValidMoney(data.totalExpense)
+        && isValidMoney(data.totalFixedAsset)
+        && isValidStr(data.excelFilename, 1, 200)
+        && isValidStr(data.pdfFilename, 1, 200)
+        && isOptionalUrl(data, 'excelDriveUrl')
+        && isOptionalUrl(data, 'pdfDriveUrl')
+        && isValidStr(data.createdAt, 10, 40);
+    }
+
+    match /user_profiles/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create: if isOwner(uid)
+        && request.resource.data.ownerId == uid
+        && isValidUserProfile(request.resource.data);
+      allow update: if isOwner(uid)
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && isValidUserProfile(request.resource.data);
+      allow delete: if isOwner(uid);
+    }
+
+    match /business_entities/{businessId} {
+      allow get, list: if isResourceOwner();
+      allow create: if isRequestOwner() && isValidBusinessEntity(request.resource.data);
+      allow update: if isResourceOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidBusinessEntity(request.resource.data);
+      allow delete: if isResourceOwner();
+    }
+
+    match /auction_cases/{caseId} {
+      allow get, list: if isResourceOwner();
+      allow create: if isRequestOwner()
+        && optionalBusinessOwned(request.resource.data)
+        && isValidAuctionCase(request.resource.data);
+      allow update: if isResourceOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && optionalBusinessOwned(request.resource.data)
+        && isValidAuctionCase(request.resource.data);
+      allow delete: if isResourceOwner();
+    }
+
+    match /documents/{docId} {
+      allow get, list: if isResourceOwner();
+      allow create: if isRequestOwner()
+        && optionalBusinessOwned(request.resource.data)
+        && isValidDocument(request.resource.data)
+        && ownsCase(request.resource.data.caseId);
+      allow update: if isResourceOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'caseId', 'createdAt'])
+        && optionalBusinessOwned(request.resource.data)
+        && isValidDocument(request.resource.data);
+      allow delete: if isResourceOwner();
+    }
+
+    match /document_blobs/{blobId} {
+      allow get, list: if isResourceOwner();
+      allow create: if isRequestOwner()
+        && isValidDocumentBlob(request.resource.data)
+        && ownsCase(request.resource.data.caseId);
+      allow update: if false;
+      allow delete: if isResourceOwner();
+    }
+
+    match /ledger_entries/{entryId} {
+      allow get, list: if isResourceOwner();
+      allow create: if isRequestOwner()
+        && optionalBusinessOwned(request.resource.data)
+        && isValidLedgerEntry(request.resource.data)
+        && ownsCase(request.resource.data.caseId);
+      allow update: if isResourceOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'caseId', 'createdAt'])
+        && optionalBusinessOwned(request.resource.data)
+        && isValidLedgerEntry(request.resource.data);
+      allow delete: if isResourceOwner();
+    }
+
+    match /export_batches/{batchId} {
+      allow get, list: if isResourceOwner();
+      allow create: if isRequestOwner()
+        && optionalBusinessOwned(request.resource.data)
+        && (request.resource.data.caseIdFilter == 'all' || ownsCase(request.resource.data.caseIdFilter))
+        && isValidExportBatch(request.resource.data);
+      allow update: if false;
+      allow delete: if isResourceOwner();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

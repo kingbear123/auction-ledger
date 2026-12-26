@@ -1,0 +1,18 @@
+{
+  "name": "낙찰장부 — 경매 증빙 및 세무 간편장부",
+  "short_name": "낙찰장부",
+  "description": "경매 낙찰 서류 촬영, 자동 인식, 간편장부 기장 및 세무사 전달 패키지 생성",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAFAFA",
+  "theme_color": "#D946EF",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

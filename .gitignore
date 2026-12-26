@@ -1,0 +1,16 @@
+# Ignore home directory dotfiles & local state
+.*
+!.gitignore
+!.gcloudignore
+!.firebaserc
+
+# Dependencies & build output
+node_modules/
+dist/
+coverage/
+
+# Secrets & environment
+.env
+.env.*
+*.log
+upload/

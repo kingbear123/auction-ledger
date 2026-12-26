@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyBtNmHBm0R8fENrRhhkI5Y4RXtSUC38W6w",
+  "appId": "1:385696392442:web:479f14c5b236f3ebdb9543",
+  "authDomain": "mystical-crow-jc43l.firebaseapp.com",
+  "messagingSenderId": "385696392442",
+  "projectId": "mystical-crow-jc43l",
+  "projectNumber": "385696392442",
+  "storageBucket": "mystical-crow-jc43l.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "auction-ledger-db"
+}
