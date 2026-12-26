@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { AuctionCase, AuctionDocument, LedgerEntry, LedgerSection, UserProfile } from '../types/domain';
 import {
+  buildSelfFilingSummary,
   evaluateBookkeepingObligation,
   EVIDENCE_TYPE_LABELS,
   EXPENDITURE_NATURE_LABELS,
@@ -82,14 +83,14 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     return { income, expense, fixedAsset, deductibleVat };
   }, [filtered]);
 
-  const totalAnnualIncome = useMemo(
-    () => entries.filter((e) => e.ledgerSection === 'income').reduce((s, e) => s + e.totalAmount, 0),
-    [entries]
+  const summary = useMemo(
+    () => buildSelfFilingSummary(entries, cases, entries, profile),
+    [entries, cases, profile]
   );
 
   const obligation = useMemo(
-    () => evaluateBookkeepingObligation(profile, totalAnnualIncome, 'auto'),
-    [profile, totalAnnualIncome]
+    () => evaluateBookkeepingObligation(profile, summary.obligationSalesAmount, 'auto', cases),
+    [profile, summary.obligationSalesAmount, cases]
   );
 
   return (
@@ -110,14 +111,14 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
 
       <div className="kpi-grid">
         <div className="kpi-card">
-          <div className="kpi-label">수입 (매출 · 수익)</div>
+          <div className="kpi-label">조회 수입 (매출 · 유입)</div>
           <div className="kpi-value tabular" style={{ color: 'var(--success-text)' }}>
             {formatKRW(totals.income)}
           </div>
           <div className="kpi-sub">매도·월세·보증금·배당·기타수입</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">비용 (당기 경비)</div>
+          <div className="kpi-label">조회 비용 (당기 경비)</div>
           <div className="kpi-value tabular">{formatKRW(totals.expense)}</div>
           <div className="kpi-sub">수선·이자·관리비·수수료</div>
         </div>
@@ -150,7 +151,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           />
         </div>
 
-        <select className="select" value={caseFilter} onChange={(e) => setCaseFilter(e.target.value)}>
+        <select className="select" value={caseFilter} onChange={(e) => setCaseFilter(e.target.value)} aria-label="물건 필터">
           <option value="all">전체 물건</option>
           {cases.map((c) => (
             <option key={c.id} value={c.id}>
@@ -163,6 +164,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           className="select"
           value={sectionFilter}
           onChange={(e) => setSectionFilter(e.target.value as 'all' | LedgerSection)}
+          aria-label="장부 구분 필터"
         >
           <option value="all">전체 장부구분</option>
           {(Object.keys(LEDGER_SECTION_LABELS) as LedgerSection[]).map((k) => (
@@ -229,157 +231,266 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           </div>
         </div>
       ) : (
-        <div className="table-wrap">
-          <table className="ledger-table">
-            <thead>
-              <tr>
-                <th>증빙번호</th>
-                <th>날짜</th>
-                <th>물건 / 세부항목</th>
-                <th>거래내용(적요) · 거래처</th>
-                <th>증빙 · 성격</th>
-                <th className="num-col">수입</th>
-                <th className="num-col">비용</th>
-                <th className="num-col">고정자산(원가)</th>
-                <th>관리</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((entry) => {
-                const c = caseMap.get(entry.caseId);
-                const docItem = entry.documentId ? docMap.get(entry.documentId) : undefined;
-                return (
-                  <tr key={entry.id}>
-                    <td>
-                      <strong className="tabular">{entry.evidenceCode}</strong>
-                    </td>
-                    <td className="tabular">{entry.transactionDate}</td>
-                    <td>
-                      <div style={{ fontSize: 12, fontWeight: 600 }}>{c?.title || c?.caseNumber || '-'}</div>
-                      <span
-                        className={`tag ${
-                          entry.ledgerSection === 'income'
-                            ? 'tag-green'
-                            : entry.ledgerSection === 'fixed_asset'
-                              ? 'tag-blue'
-                              : 'tag-neutral'
-                        }`}
-                        style={{ marginTop: 3 }}
-                      >
-                        {entry.auctionCategory}
-                      </span>
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{entry.description}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                        {entry.counterpartyName || '거래처 미입력'}
-                        {entry.counterpartyBizNo ? ` (${entry.counterpartyBizNo})` : ''}
-                      </div>
-                      {entry.warningFlags.length > 0 && (
-                        <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                          {entry.warningFlags.map((w) => (
-                            <span key={w} className="tag tag-amber">
-                              <AlertTriangle size={11} />
-                              {w}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      <div style={{ fontSize: 12.5, fontWeight: 500 }}>
-                        {EVIDENCE_TYPE_LABELS[entry.evidenceType]}
-                      </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                        {EXPENDITURE_NATURE_LABELS[entry.expenditureNature]}
-                      </div>
-                      {entry.isVatDeductible && (
-                        <span className="tag tag-green" style={{ marginTop: 3 }}>
-                          부가세 공제
+        <>
+          {/* Desktop Table View */}
+          <div className="table-wrap ledger-desktop-table">
+            <table className="ledger-table">
+              <thead>
+                <tr>
+                  <th>증빙번호</th>
+                  <th>날짜</th>
+                  <th>물건 / 세부항목</th>
+                  <th>거래내용(적요) · 거래처</th>
+                  <th>증빙 · 성격</th>
+                  <th className="num-col">수입</th>
+                  <th className="num-col">비용</th>
+                  <th className="num-col">고정자산(원가)</th>
+                  <th>관리</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((entry) => {
+                  const c = caseMap.get(entry.caseId);
+                  const docItem = entry.documentId ? docMap.get(entry.documentId) : undefined;
+                  return (
+                    <tr key={entry.id}>
+                      <td>
+                        <strong className="tabular">{entry.evidenceCode}</strong>
+                      </td>
+                      <td className="tabular">{entry.transactionDate}</td>
+                      <td>
+                        <div style={{ fontSize: 12, fontWeight: 600 }}>{c?.title || c?.caseNumber || '-'}</div>
+                        <span
+                          className={`tag ${
+                            entry.ledgerSection === 'income'
+                              ? 'tag-green'
+                              : entry.ledgerSection === 'fixed_asset'
+                                ? 'tag-blue'
+                                : 'tag-neutral'
+                          }`}
+                          style={{ marginTop: 3 }}
+                        >
+                          {entry.auctionCategory}
                         </span>
-                      )}
-                    </td>
-                    <td className="num-col">
-                      {entry.ledgerSection === 'income' ? (
-                        <strong style={{ color: 'var(--success-text)' }}>{formatKRW(entry.totalAmount)}</strong>
-                      ) : (
-                        '-'
-                      )}
-                    </td>
-                    <td className="num-col">
-                      {entry.ledgerSection === 'expense' ? <strong>{formatKRW(entry.totalAmount)}</strong> : '-'}
-                    </td>
-                    <td className="num-col">
-                      {entry.ledgerSection === 'fixed_asset' ? (
-                        <strong style={{ color: 'var(--secondary-text)' }}>{formatKRW(entry.totalAmount)}</strong>
-                      ) : (
-                        '-'
-                      )}
-                    </td>
-                    <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${entry.isVerified ? 'btn-ghost' : 'btn-secondary'}`}
-                          onClick={() => onToggleVerified(entry)}
-                          title={entry.isVerified ? '검수 완료됨' : '검수 완료 표시'}
-                        >
-                          <CheckCircle2
-                            size={15}
-                            color={entry.isVerified ? 'var(--success)' : 'var(--text-muted)'}
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => onEditEntry(entry)}
-                          title="항목 수정"
-                        >
-                          <Edit3 size={14} />
-                        </button>
-                        {docItem?.blobId && (
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{entry.description}</div>
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                          {entry.counterpartyName || '거래처 미입력'}
+                          {entry.counterpartyBizNo ? ` (${entry.counterpartyBizNo})` : ''}
+                        </div>
+                        {entry.warningFlags.length > 0 && (
+                          <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            {entry.warningFlags.map((w) => (
+                              <span key={w} className="tag tag-amber">
+                                <AlertTriangle size={11} />
+                                {w}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <div style={{ fontSize: 12.5, fontWeight: 500 }}>
+                          {EVIDENCE_TYPE_LABELS[entry.evidenceType]}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                          {EXPENDITURE_NATURE_LABELS[entry.expenditureNature]}
+                        </div>
+                        {entry.isVatDeductible && (
+                          <span className="tag tag-green" style={{ marginTop: 3 }}>
+                            부가세 공제
+                          </span>
+                        )}
+                      </td>
+                      <td className="num-col">
+                        {entry.ledgerSection === 'income' ? (
+                          <strong style={{ color: 'var(--success-text)' }}>{formatKRW(entry.totalAmount)}</strong>
+                        ) : (
+                          '-'
+                        )}
+                      </td>
+                      <td className="num-col">
+                        {entry.ledgerSection === 'expense' ? <strong>{formatKRW(entry.totalAmount)}</strong> : '-'}
+                      </td>
+                      <td className="num-col">
+                        {entry.ledgerSection === 'fixed_asset' ? (
+                          <strong style={{ color: 'var(--secondary-text)' }}>{formatKRW(entry.totalAmount)}</strong>
+                        ) : (
+                          '-'
+                        )}
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${entry.isVerified ? 'btn-ghost' : 'btn-secondary'}`}
+                            onClick={() => onToggleVerified(entry)}
+                            title={entry.isVerified ? '검수 완료됨' : '검수 완료 표시'}
+                            aria-label={entry.isVerified ? '검수 완료 해제' : '검수 완료 표시'}
+                          >
+                            <CheckCircle2
+                              size={15}
+                              color={entry.isVerified ? 'var(--success)' : 'var(--text-muted)'}
+                            />
+                          </button>
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm"
-                            onClick={() => onPreviewDocument(docItem)}
-                            title="영수증 사진 보기"
+                            onClick={() => onEditEntry(entry)}
+                            title="항목 수정"
+                            aria-label="항목 수정"
                           >
-                            <Eye size={15} />
+                            <Edit3 size={14} />
                           </button>
-                        )}
-                        {entry.driveWebUrl && (
-                          <a
-                            href={entry.driveWebUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          {docItem?.blobId && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => onPreviewDocument(docItem)}
+                              title="영수증 사진 보기"
+                              aria-label="영수증 사진 보기"
+                            >
+                              <Eye size={15} />
+                            </button>
+                          )}
+                          {entry.driveWebUrl && (
+                            <a
+                              href={entry.driveWebUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn btn-ghost btn-sm"
+                              title="Google Drive 원본 열기"
+                              aria-label="Google Drive 원본 열기"
+                            >
+                              <ExternalLink size={14} />
+                            </a>
+                          )}
+                          <button
+                            type="button"
                             className="btn btn-ghost btn-sm"
-                            title="Google Drive 원본 열기"
+                            onClick={() => onDeleteEntry(entry.id)}
+                            title="항목 삭제"
+                            aria-label="항목 삭제"
                           >
-                            <ExternalLink size={14} />
-                          </a>
-                        )}
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile Card List View (<= 768px) */}
+          <div className="ledger-mobile-list">
+            {filtered.map((entry) => {
+              const c = caseMap.get(entry.caseId);
+              const docItem = entry.documentId ? docMap.get(entry.documentId) : undefined;
+              const isInc = entry.ledgerSection === 'income';
+              const isAst = entry.ledgerSection === 'fixed_asset';
+              return (
+                <article key={`m_${entry.id}`} className="ledger-mobile-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }} className="tabular">
+                        {entry.transactionDate} · {entry.evidenceCode}
+                      </div>
+                      <div style={{ fontWeight: 700, fontSize: 14.5, marginTop: 2 }}>{entry.description}</div>
+                      <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                        {c?.title || c?.caseNumber || '-'} · {entry.counterpartyName || '거래처 미입력'}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div
+                        className="tabular"
+                        style={{
+                          fontWeight: 800,
+                          fontSize: 15,
+                          color: isInc ? 'var(--success-text)' : isAst ? 'var(--secondary-text)' : 'var(--text-primary)',
+                        }}
+                      >
+                        {isInc ? '+' : '-'}
+                        {formatKRW(entry.totalAmount)}
+                      </div>
+                      <span
+                        className={`tag ${isInc ? 'tag-green' : isAst ? 'tag-blue' : 'tag-neutral'}`}
+                        style={{ marginTop: 4 }}
+                      >
+                        {entry.auctionCategory}
+                      </span>
+                    </div>
+                  </div>
+
+                  {entry.warningFlags.length > 0 && (
+                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                      {entry.warningFlags.map((w) => (
+                        <span key={w} className="tag tag-amber" style={{ whiteSpace: 'normal' }}>
+                          <AlertTriangle size={11} style={{ flexShrink: 0 }} />
+                          {w}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingTop: 8,
+                      borderTop: '1px solid var(--border-hairline)',
+                      gap: 6,
+                    }}
+                  >
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      {EVIDENCE_TYPE_LABELS[entry.evidenceType]}
+                      {entry.isVatDeductible ? ' · 부가세공제' : ''}
+                    </span>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: '4px 8px' }}
+                        onClick={() => onEditEntry(entry)}
+                        aria-label="항목 수정"
+                      >
+                        <Edit3 size={14} /> 수정
+                      </button>
+                      {docItem?.blobId && (
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
-                          onClick={() => onDeleteEntry(entry.id)}
-                          title="항목 삭제"
+                          style={{ padding: '4px 8px' }}
+                          onClick={() => onPreviewDocument(docItem)}
+                          aria-label="영수증 보기"
                         >
-                          <Trash2 size={14} />
+                          <Eye size={14} /> 증빙
                         </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: '4px 8px' }}
+                        onClick={() => onDeleteEntry(entry.id)}
+                        aria-label="항목 삭제"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </>
       )}
 
       <p style={{ marginTop: 14, fontSize: 12, color: 'var(--text-muted)' }}>
-        ※ 본 장부는 사용자 기장 및 증빙 인식을 바탕으로 작성된 세무 신고 보조 자료이며, 매출 8,000만 원 이상 일반과세자 및 법인사업자는 [세무신고 · 직접기장] 탭에서 복식부기 표준 서식을 확인하실 수 있습니다.
+        ※ 본 장부는 사용자 기장 및 증빙 인식을 바탕으로 작성된 세무 신고 보조 자료이며, 복식부기 대상(일반과세자 8,000만 원 이상·임대업 7,500만 원·매매업 3억 원·법인)은 [직접 세무신고] 탭에서 표준 재무제표를 확인하실 수 있습니다.
       </p>
     </div>
   );
 };
-

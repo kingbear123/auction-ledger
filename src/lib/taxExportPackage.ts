@@ -1,6 +1,4 @@
-import ExcelJS from 'exceljs';
-import JSZip from 'jszip';
-import { PDFDocument } from 'pdf-lib';
+import type ExcelJS from 'exceljs';
 import type { AuctionCase, DocumentBlob, LedgerEntry, UserProfile } from '../types/domain';
 import {
   ASSET_TYPE_LABELS,
@@ -33,20 +31,22 @@ export interface ExportPackageResult {
 
 export async function generateSimplifiedLedgerExcel(params: {
   entries: LedgerEntry[];
+  allEntries?: LedgerEntry[];
   cases: AuctionCase[];
   profile: UserProfile | null;
   periodStart: string;
   periodEnd: string;
   bookkeepingMode?: BookkeepingModeChoice;
 }): Promise<{ blob: Blob; filename: string; totals: { income: number; expense: number; fixedAsset: number } }> {
-  const { entries, cases, profile, periodStart, periodEnd, bookkeepingMode = 'auto' } = params;
+  const { entries, allEntries, cases, profile, periodStart, periodEnd, bookkeepingMode = 'auto' } = params;
+  const ExcelJSModule = (await import('exceljs')).default;
   const caseMap = new Map(cases.map((c) => [c.id, c]));
   const sorted = [...entries].sort((a, b) => {
     const d = a.transactionDate.localeCompare(b.transactionDate);
     return d !== 0 ? d : a.evidenceCode.localeCompare(b.evidenceCode);
   });
 
-  const wb = new ExcelJS.Workbook();
+  const wb = new ExcelJSModule.Workbook();
   wb.creator = '낙찰장부';
   wb.created = new Date();
 
@@ -63,26 +63,31 @@ export async function generateSimplifiedLedgerExcel(params: {
   const accentFill: ExcelJS.Fill = {
     type: 'pattern',
     pattern: 'solid',
-    fgColor: { argb: 'FFFDF4FF' },
+    fgColor: { argb: 'FFECFEFF' },
   };
   const headerFont: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
   const numFmt = '#,##0';
 
-  const selfSummary = buildSelfFilingSummary(sorted, cases);
+  const selfSummary = buildSelfFilingSummary(sorted, cases, allEntries ?? sorted, profile);
   const totalIncome = selfSummary.totalIncome;
   const totalExpense = selfSummary.totalExpense;
   const totalFixedAsset = selfSummary.totalFixedAsset;
-  const obligation = evaluateBookkeepingObligation(profile, totalIncome, bookkeepingMode);
+  const obligation = evaluateBookkeepingObligation(
+    profile,
+    selfSummary.obligationSalesAmount,
+    bookkeepingMode,
+    cases
+  );
   const isDoubleEntry = obligation.regime === 'double_entry';
-  const doubleEntry = isDoubleEntry ? buildDoubleEntryPackage(sorted, cases) : null;
+  const doubleEntry = isDoubleEntry ? buildDoubleEntryPackage(sorted, cases, allEntries ?? sorted) : null;
 
   // Sheet 1: 요약 및 기장의무 판정
   const s1 = wb.addWorksheet('01_요약_기장의무');
   s1.columns = [
-    { width: 24 },
+    { width: 26 },
     { width: 34 },
     { width: 22 },
-    { width: 26 },
+    { width: 34 },
   ];
   s1.mergeCells('A1:D1');
   const titleCell = s1.getCell('A1');
@@ -125,14 +130,36 @@ export async function generateSimplifiedLedgerExcel(params: {
     c.font = headerFont;
   });
 
-  const summaryData = [
-    ['수입 (매출 · 수익)', totalIncome, sorted.filter((e) => e.ledgerSection === 'income').length, '매도대금·월세·보증금·배당금 등'],
-    ['비용 (당기 필요경비)', totalExpense, sorted.filter((e) => e.ledgerSection === 'expense').length, '당기 수선·이자·관리비·중개보수 등'],
+  const summaryData: [string, number, number | string, string][] = [
     [
-      '고정자산 증감 (취득원가)',
+      '총수입금액 (공급가액 · 보증금/미완료선수금 제외)',
+      selfSummary.totalIncomeSupply,
+      sorted.filter((e) => e.ledgerSection === 'income').length,
+      `부가세 포함 ${formatKRW(totalIncome)} / 임대보증금(부채) ${formatKRW(selfSummary.totalLiabilityDeposits)}`,
+    ],
+    [
+      '매출원가 (당기 매도완료 물건 취득원가+자본적지출)',
+      selfSummary.soldPropertyCogs,
+      '-',
+      '매도완료 물건 누적 원가 대체 (공제부가세 제외)',
+    ],
+    [
+      '당기 필요경비 (공제부가세 제외 순비용)',
+      selfSummary.totalExpenseTaxBook,
+      sorted.filter((e) => e.ledgerSection === 'expense').length,
+      '당기 수선·이자·관리비·매도중개보수 등',
+    ],
+    [
+      '고정자산·재고자산 취득 (당기)',
       totalFixedAsset,
       sorted.filter((e) => e.ledgerSection === 'fixed_asset').length,
-      '매입/낙찰가·취득세·법무사·자본적지출',
+      '매입/낙찰가·취득세·법무사·취득중개·자본적지출',
+    ],
+    [
+      isDoubleEntry ? '당기순이익 (표준손익계산서)' : '간편장부 차감소득금액',
+      isDoubleEntry && doubleEntry ? doubleEntry.incomeStatement.netIncome : selfSummary.operatingNetIncome,
+      '-',
+      '매출액 - 매출원가 - 당기경비 (+영업외손익)',
     ],
     [
       '예상 납부(환급) 부가가치세',
@@ -147,15 +174,15 @@ export async function generateSimplifiedLedgerExcel(params: {
     row.getCell(2).numFmt = numFmt;
   });
 
-  s1.getCell('A15').value =
-    '※ 본 장부는 사용자 기장 및 증빙 인식을 바탕으로 작성된 세무 신고 보조 자료입니다. 최종 홈택스 신고 전 사업자별 업종 코드 및 공제 요건을 확인하시기 바랍니다.';
-  s1.getCell('A15').font = { italic: true, color: { argb: 'FF555555' }, size: 9 };
+  s1.getCell('A17').value =
+    '※ 본 장부는 사용자 기장 및 증빙 인식을 바탕으로 작성된 세무 신고 보조 자료입니다. 최종 홈택스 신고 전 사업자별 업종 코드·비교과세(소득세법 제64조)·공제 요건을 반드시 확인하시기 바랍니다.';
+  s1.getCell('A17').font = { italic: true, color: { argb: 'FF555555' }, size: 9 };
 
   // If Double-Entry regime: add official Double-Entry Journal + Financial Statements + Trial Balance
   if (isDoubleEntry && doubleEntry) {
     const sDeJournal = wb.addWorksheet('02_복식부기_분개장');
     sDeJournal.columns = [
-      { header: '증빙번호', key: 'evidenceCode', width: 14 },
+      { header: '증빙번호', key: 'evidenceCode', width: 16 },
       { header: '일자', key: 'date', width: 12 },
       { header: '물건관리번호', key: 'caseNumber', width: 18 },
       { header: '차/대', key: 'side', width: 8 },
@@ -164,7 +191,7 @@ export async function generateSimplifiedLedgerExcel(params: {
       { header: '구분', key: 'accountClass', width: 8 },
       { header: '차변금액', key: 'debit', width: 16 },
       { header: '대변금액', key: 'credit', width: 16 },
-      { header: '적요', key: 'description', width: 32 },
+      { header: '적요', key: 'description', width: 34 },
       { header: '거래처', key: 'counterparty', width: 20 },
     ];
     sDeJournal.getRow(1).eachCell((cell) => {
@@ -244,6 +271,8 @@ export async function generateSimplifiedLedgerExcel(params: {
     }
     const isTotals: [string, string, number][] = [
       ['[합계]', '매출액 합계', doubleEntry.incomeStatement.totalRevenue],
+      ['[합계]', '매출원가 합계', doubleEntry.incomeStatement.totalCogs],
+      ['[손익]', '매출총이익 (매출액 - 매출원가)', doubleEntry.incomeStatement.grossProfit],
       ['[합계]', '판매비와관리비 합계', doubleEntry.incomeStatement.totalOperatingExpense],
       ['[손익]', '영업이익', doubleEntry.incomeStatement.operatingProfit],
       ['[합계]', '영업외수익 합계', doubleEntry.incomeStatement.totalNonOperatingIncome],
@@ -279,6 +308,22 @@ export async function generateSimplifiedLedgerExcel(params: {
       row.values = [line.section, line.accountCode, line.accountName, line.amount];
       row.getCell(4).numFmt = numFmt;
     }
+    const bsAssetsRow = sFs.getRow(rIdx++);
+    bsAssetsRow.values = ['[합계]', '', '자산 변동 총계', doubleEntry.balanceSheet.totalAssetsDelta];
+    bsAssetsRow.font = { bold: true };
+    bsAssetsRow.getCell(4).numFmt = numFmt;
+    const bsLiabEqRow = sFs.getRow(rIdx++);
+    bsLiabEqRow.values = [
+      '[합계]',
+      '',
+      '부채 + 자본 변동 총계',
+      doubleEntry.balanceSheet.totalLiabilitiesDelta + doubleEntry.balanceSheet.totalEquityDelta,
+    ];
+    bsLiabEqRow.font = { bold: true };
+    bsLiabEqRow.eachCell((c) => {
+      c.fill = accentFill;
+    });
+    bsLiabEqRow.getCell(4).numFmt = numFmt;
 
     rIdx += 1;
     sFs.mergeCells(`A${rIdx}:G${rIdx}`);
@@ -292,7 +337,11 @@ export async function generateSimplifiedLedgerExcel(params: {
       c.font = { bold: true };
     });
     rIdx++;
+    let tbDebitBalSum = 0;
+    let tbCreditBalSum = 0;
     for (const tb of doubleEntry.trialBalance) {
+      tbDebitBalSum += tb.debitBalance;
+      tbCreditBalSum += tb.creditBalance;
       const row = sFs.getRow(rIdx++);
       row.values = [
         tb.accountClass,
@@ -305,6 +354,21 @@ export async function generateSimplifiedLedgerExcel(params: {
       ];
       for (const c of [4, 5, 6, 7]) row.getCell(c).numFmt = numFmt;
     }
+    const tbTotRow = sFs.getRow(rIdx++);
+    tbTotRow.values = [
+      '[합계]',
+      '',
+      '합계잔액시산표 총계',
+      doubleEntry.totalDebit,
+      doubleEntry.totalCredit,
+      tbDebitBalSum,
+      tbCreditBalSum,
+    ];
+    tbTotRow.font = { bold: true };
+    tbTotRow.eachCell((c) => {
+      c.fill = accentFill;
+    });
+    for (const c of [4, 5, 6, 7]) tbTotRow.getCell(c).numFmt = numFmt;
   }
 
   // Transaction Ledger Sheet (국세청 표준 간편장부 + 원장)
@@ -382,12 +446,13 @@ export async function generateSimplifiedLedgerExcel(params: {
     { header: '거래방식', key: 'saleType', width: 12 },
     { header: '자산유형', key: 'assetType', width: 10 },
     { header: '물건명', key: 'title', width: 28 },
-    { header: '취득가·부대비용(인정)', key: 'acq', width: 20 },
+    { header: '취득가·부대비용(누적)', key: 'acq', width: 20 },
     { header: '자본적지출(인정)', key: 'cap', width: 18 },
     { header: '수익적지출(참고)', key: 'rev', width: 18 },
-    { header: '매도(양도)대금', key: 'disp', width: 18 },
+    { header: '매도(양도)대금(공급가)', key: 'disp', width: 20 },
     { header: '임대·기타수입', key: 'rent', width: 16 },
-    { header: '예상 양도차익', key: 'gain', width: 18 },
+    { header: '예상 매매·양도차익', key: 'gain', width: 18 },
+    { header: '예정신고기한(양도+2월)', key: 'deadline', width: 20 },
   ];
   s3.getRow(1).eachCell((cell) => {
     cell.fill = headerFill;
@@ -407,6 +472,7 @@ export async function generateSimplifiedLedgerExcel(params: {
       disp: pt.disposalProceeds,
       rent: pt.rentalAndOtherIncome,
       gain: pt.disposalProceeds > 0 ? pt.estimatedTransferGain : 0,
+      deadline: pt.provisionalFilingDeadline || '-',
     });
     for (const colIdx of [5, 6, 7, 8, 9, 10]) row.getCell(colIdx).numFmt = numFmt;
   }
@@ -414,20 +480,21 @@ export async function generateSimplifiedLedgerExcel(params: {
   // Hometax Self-Filing Summary Sheet (직접신고 홈택스 입력표)
   const sSelf = wb.addWorksheet(isDoubleEntry ? '06_홈택스_부가세_종소세' : '04_홈택스_직접신고요약');
   sSelf.columns = [
-    { width: 28 },
-    { width: 14 },
+    { width: 30 },
+    { width: 12 },
+    { width: 18 },
     { width: 18 },
     { width: 18 },
     { width: 18 },
   ];
-  sSelf.mergeCells('A1:E1');
+  sSelf.mergeCells('A1:F1');
   sSelf.getCell('A1').value = '홈택스 직접 세무신고용 계정별·부가세 집계표';
   sSelf.getCell('A1').fill = headerFill;
   sSelf.getCell('A1').font = headerFont;
   sSelf.getRow(1).height = 24;
 
   let sr = 3;
-  sSelf.getRow(sr).values = ['[수입(매출) 계정과목]', '건수', '공급가액', '매출부가세', '합계금액'];
+  sSelf.getRow(sr).values = ['[수입(매출) 계정과목]', '건수', '공급가액', '매출부가세', '합계금액', '세무기장액'];
   sSelf.getRow(sr).eachCell((c) => {
     c.fill = subHeaderFill;
     c.font = { bold: true };
@@ -435,16 +502,23 @@ export async function generateSimplifiedLedgerExcel(params: {
   sr++;
   for (const b of selfSummary.incomeBuckets) {
     const row = sSelf.getRow(sr++);
-    row.values = [b.accountName, b.count, b.supplyAmount, b.vatAmount, b.totalAmount];
-    for (const c of [3, 4, 5]) row.getCell(c).numFmt = numFmt;
+    row.values = [b.accountName, b.count, b.supplyAmount, b.vatAmount, b.totalAmount, b.taxBookAmount];
+    for (const c of [3, 4, 5, 6]) row.getCell(c).numFmt = numFmt;
   }
   const incTot = sSelf.getRow(sr++);
-  incTot.values = ['총수입금액 합계', '', selfSummary.totalIncomeSupply, selfSummary.totalIncomeVat, selfSummary.totalIncome];
+  incTot.values = [
+    '총수입금액 합계 (보증금·미완료선수금 제외)',
+    '',
+    selfSummary.totalIncomeSupply,
+    selfSummary.totalIncomeVat,
+    selfSummary.totalIncome,
+    selfSummary.obligationSalesAmount,
+  ];
   incTot.font = { bold: true };
-  for (const c of [3, 4, 5]) incTot.getCell(c).numFmt = numFmt;
+  for (const c of [3, 4, 5, 6]) incTot.getCell(c).numFmt = numFmt;
 
   sr++;
-  sSelf.getRow(sr).values = ['[당기 필요경비 계정과목]', '건수', '공급가액', '부가세', '합계금액'];
+  sSelf.getRow(sr).values = ['[당기 필요경비 계정과목]', '건수', '공급가액', '부가세', '합계금액', '세무기장액(순비용)'];
   sSelf.getRow(sr).eachCell((c) => {
     c.fill = subHeaderFill;
     c.font = { bold: true };
@@ -452,26 +526,34 @@ export async function generateSimplifiedLedgerExcel(params: {
   sr++;
   for (const b of selfSummary.expenseBuckets) {
     const row = sSelf.getRow(sr++);
-    row.values = [b.accountName, b.count, b.supplyAmount, b.vatAmount, b.totalAmount];
-    for (const c of [3, 4, 5]) row.getCell(c).numFmt = numFmt;
+    row.values = [b.accountName, b.count, b.supplyAmount, b.vatAmount, b.totalAmount, b.taxBookAmount];
+    for (const c of [3, 4, 5, 6]) row.getCell(c).numFmt = numFmt;
   }
   const expTot = sSelf.getRow(sr++);
-  expTot.values = ['당기 필요경비 합계', '', selfSummary.totalExpenseSupply, selfSummary.totalExpenseVat, selfSummary.totalExpense];
+  expTot.values = [
+    '당기 필요경비 합계',
+    '',
+    selfSummary.totalExpenseSupply,
+    selfSummary.totalExpenseVat,
+    selfSummary.totalExpense,
+    selfSummary.totalExpenseTaxBook,
+  ];
   expTot.font = { bold: true };
-  for (const c of [3, 4, 5]) expTot.getCell(c).numFmt = numFmt;
+  for (const c of [3, 4, 5, 6]) expTot.getCell(c).numFmt = numFmt;
 
   sr++;
-  sSelf.getRow(sr).values = ['[부가가치세 직접신고 요약]', '', '공급가액', '부가세액', '비고'];
+  sSelf.getRow(sr).values = ['[부가가치세 직접신고 요약]', '', '공급가액', '부가세액', '비고', ''];
   sSelf.getRow(sr).eachCell((c) => {
     c.fill = subHeaderFill;
     c.font = { bold: true };
   });
   sr++;
   const vatRows: [string, string, number, number, string][] = [
-    ['과세 매출 (매출세액)', '', selfSummary.vatSalesSupply, selfSummary.vatSalesTax, '부가세 입력된 수입 기준'],
-    ['매입세액 공제 가능분', '', selfSummary.vatDeductiblePurchaseSupply, selfSummary.vatDeductiblePurchaseTax, '적격증빙 공제 대상'],
-    ['매입세액 불공제/면세분', '', 0, selfSummary.vatNonDeductiblePurchaseTax, '취득원가·비용 반영'],
-    ['예상 납부(환급) 부가세액', '', 0, selfSummary.estimatedVatPayable, '매출세액 - 공제매입세액'],
+    ['① 과세 매출 (매출세액)', '', selfSummary.vatSalesSupply, selfSummary.vatSalesTax, '부가세 입력된 과세 수입'],
+    ['② 면세 매출 (과세표준명세 면세수입)', '', selfSummary.vatExemptSalesAmount, 0, '국민주택 매매·주택임대 등'],
+    ['③ 매입세액 공제 가능분', '', selfSummary.vatDeductiblePurchaseSupply, selfSummary.vatDeductiblePurchaseTax, '적격증빙 공제 대상'],
+    ['④ 매입세액 불공제분 (부가세 기재건)', '', selfSummary.vatNonDeductiblePurchaseSupply, selfSummary.vatNonDeductiblePurchaseTax, '취득원가·비용에 포함'],
+    ['예상 납부(환급) 부가세액 (① - ③)', '', 0, selfSummary.estimatedVatPayable, '음수 시 환급 예정'],
   ];
   for (const vr of vatRows) {
     const row = sSelf.getRow(sr++);
@@ -544,9 +626,19 @@ function drawCoverAndTocCanvas(params: {
   pageChunkStart: number;
   isFirstPage: boolean;
   tocPageCount: number;
+  isDoubleEntry: boolean;
 }): HTMLCanvasElement {
-  const { entries, caseMap, profile, periodStart, periodEnd, pageChunkStart, isFirstPage, tocPageCount } =
-    params;
+  const {
+    entries,
+    caseMap,
+    profile,
+    periodStart,
+    periodEnd,
+    pageChunkStart,
+    isFirstPage,
+    tocPageCount,
+    isDoubleEntry,
+  } = params;
   const W = 1240;
   const H = 1754; // A4 @ 150dpi
   const canvas = document.createElement('canvas');
@@ -562,8 +654,12 @@ function drawCoverAndTocCanvas(params: {
     ctx.fillStyle = '#14212B';
     ctx.fillRect(64, y, W - 128, 150);
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 42px "Noto Sans KR", sans-serif';
-    ctx.fillText('낙찰장부 — 세무사 전달용 증빙 합본', 100, y + 66);
+    ctx.font = 'bold 40px "Noto Sans KR", sans-serif';
+    ctx.fillText(
+      isDoubleEntry ? '낙찰장부 — 복식부기 세무증빙 합본' : '낙찰장부 — 간편장부 세무증빙 합본',
+      100,
+      y + 66
+    );
     ctx.font = '24px "Noto Sans KR", sans-serif';
     ctx.fillStyle = '#CBD5E1';
     ctx.fillText(
@@ -575,7 +671,7 @@ function drawCoverAndTocCanvas(params: {
 
     ctx.fillStyle = '#1E293B';
     ctx.font = 'bold 26px "Noto Sans KR", sans-serif';
-    ctx.fillText('증빙 목차 (엑셀 간편장부 증빙번호 EV-ID와 1:1 순서 일치)', 64, y);
+    ctx.fillText('증빙 목차 (엑셀 세무장부 증빙번호 EV-ID와 1:1 순서 일치)', 64, y);
     y += 32;
   } else {
     ctx.fillStyle = '#1E293B';
@@ -591,7 +687,7 @@ function drawCoverAndTocCanvas(params: {
   ctx.font = 'bold 21px "Noto Sans KR", sans-serif';
   ctx.fillText('증빙번호', 80, y + 32);
   ctx.fillText('거래일자', 240, y + 32);
-  ctx.fillText('사건번호', 390, y + 32);
+  ctx.fillText('물건번호', 390, y + 32);
   ctx.fillText('항목 / 거래처', 600, y + 32);
   ctx.fillText('합계금액', 930, y + 32);
   ctx.fillText('페이지', 1105, y + 32);
@@ -666,7 +762,7 @@ function drawEvidenceHeaderCanvas(params: {
   ctx.fillStyle = '#1E293B';
   ctx.font = '22px "Noto Sans KR", sans-serif';
   ctx.fillText(
-    `거래일자: ${entry.transactionDate}    |    사건번호: ${caseInfo?.caseNumber || '-'} (${caseInfo?.title || '-'})`,
+    `거래일자: ${entry.transactionDate}    |    물건번호: ${caseInfo?.caseNumber || '-'} (${caseInfo?.title || '-'})`,
     84,
     140
   );
@@ -709,18 +805,43 @@ function drawNoImageNoticeCanvas(entry: LedgerEntry): HTMLCanvasElement {
 
 export async function generateEvidencePdf(params: {
   entries: LedgerEntry[];
+  allEntries?: LedgerEntry[];
   cases: AuctionCase[];
   blobsByDocId: Record<string, DocumentBlob>;
   profile: UserProfile | null;
   periodStart: string;
   periodEnd: string;
+  bookkeepingMode?: BookkeepingModeChoice;
 }): Promise<{ blob: Blob; filename: string }> {
-  const { entries, cases, blobsByDocId, profile, periodStart, periodEnd } = params;
+  const {
+    entries,
+    allEntries,
+    cases,
+    blobsByDocId,
+    profile,
+    periodStart,
+    periodEnd,
+    bookkeepingMode = 'auto',
+  } = params;
+  if (typeof document !== 'undefined' && document.fonts) {
+    await document.fonts.ready;
+  }
+  const { PDFDocument } = await import('pdf-lib');
+
   const caseMap = new Map(cases.map((c) => [c.id, c]));
   const sorted = [...entries].sort((a, b) => {
     const d = a.transactionDate.localeCompare(b.transactionDate);
     return d !== 0 ? d : a.evidenceCode.localeCompare(b.evidenceCode);
   });
+
+  const selfSummary = buildSelfFilingSummary(sorted, cases, allEntries ?? sorted, profile);
+  const obligation = evaluateBookkeepingObligation(
+    profile,
+    selfSummary.obligationSalesAmount,
+    bookkeepingMode,
+    cases
+  );
+  const isDoubleEntry = obligation.regime === 'double_entry';
 
   const pdfDoc = await PDFDocument.create();
   const A4_W = 595.28;
@@ -752,6 +873,7 @@ export async function generateEvidencePdf(params: {
       pageChunkStart: tocChunks[i].start,
       isFirstPage: i === 0,
       tocPageCount,
+      isDoubleEntry,
     });
     const pngBytes = await renderCanvasToPngBytes(tocCanvas);
     const pngImg = await pdfDoc.embedPng(pngBytes);
@@ -822,6 +944,7 @@ export async function generateEvidencePdf(params: {
 
 export async function generateFullTaxPackage(params: {
   entries: LedgerEntry[];
+  allEntries?: LedgerEntry[];
   cases: AuctionCase[];
   blobsByDocId: Record<string, DocumentBlob>;
   profile: UserProfile | null;
@@ -831,6 +954,7 @@ export async function generateFullTaxPackage(params: {
 }): Promise<ExportPackageResult> {
   const excel = await generateSimplifiedLedgerExcel(params);
   const pdf = await generateEvidencePdf(params);
+  const JSZip = (await import('jszip')).default;
 
   const zip = new JSZip();
   zip.file(excel.filename, excel.blob);

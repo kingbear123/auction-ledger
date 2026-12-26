@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   signInWithPopup,
   signOut as firebaseSignOut,
@@ -28,13 +29,34 @@ export interface FirestoreErrorInfo {
   operationType: OperationType;
   path: string | null;
   authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: { providerId?: string | null; email?: string | null }[];
+    authenticated: boolean;
+    uidPrefix?: string;
   };
+}
+
+export function formatFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): Error {
+  const u = auth.currentUser;
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const errInfo: FirestoreErrorInfo = {
+    error: rawMessage,
+    operationType,
+    path,
+    authInfo: {
+      authenticated: Boolean(u),
+      uidPrefix: u?.uid ? `${u.uid.slice(0, 6)}...` : undefined,
+    },
+  };
+  console.error('Firestore Error:', errInfo);
+  const friendly = rawMessage.includes('permission-denied')
+    ? '데이터 접근 권한이 없습니다. 다시 로그인해 주세요.'
+    : rawMessage.includes('unavailable') || rawMessage.includes('network')
+      ? '네트워크 연결이 불안정합니다. 잠시 후 다시 시도해 주세요.'
+      : `데이터 처리 중 오류가 발생했습니다 (${operationType}).`;
+  return new Error(friendly);
 }
 
 export function handleFirestoreError(
@@ -42,26 +64,22 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
-  const u = auth.currentUser;
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    operationType,
-    path,
-    authInfo: {
-      userId: u?.uid,
-      email: u?.email,
-      emailVerified: u?.emailVerified,
-      isAnonymous: u?.isAnonymous,
-      tenantId: u?.tenantId,
-      providerInfo:
-        u?.providerData?.map((p) => ({
-          providerId: p.providerId,
-          email: p.email,
-        })) || [],
-    },
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  throw formatFirestoreError(error, operationType, path);
+}
+
+export async function consumePendingRedirectAuth(): Promise<boolean> {
+  try {
+    const result = await getRedirectResult(auth);
+    if (!result) return false;
+    const cred = GoogleAuthProvider.credentialFromResult(result);
+    if (cred?.accessToken) {
+      setAccessToken(cred.accessToken);
+      return true;
+    }
+  } catch {
+    // Ignore stale redirect errors
+  }
+  return false;
 }
 
 export function getStandaloneAuthUrl(): string {

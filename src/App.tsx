@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -16,14 +16,18 @@ import {
   Inbox,
   LogOut,
   Package,
+  Play,
   Plus,
   Scale,
   Search,
   Settings,
+  ShieldCheck,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
   auth,
+  consumePendingRedirectAuth,
   getStandaloneAuthUrl,
   isEmbeddedPreview,
   signInWithGoogle,
@@ -35,11 +39,12 @@ import {
   createDocumentWithBlob,
   createExportBatch,
   createLedgerEntry,
-  deleteAuctionCase,
+  deleteAllUserData,
+  deleteAuctionCaseCascade,
   deleteBusinessEntity,
   deleteDocumentAndBlob,
   deleteLedgerEntry,
-  fetchAllUserBlobsByDocId,
+  fetchBlobsByIds,
   fetchDocumentBlob,
   saveUserProfile,
   subscribeAuctionCases,
@@ -54,8 +59,10 @@ import {
   updateLedgerEntry,
 } from './lib/firestoreRepo';
 import type { CompressedImageResult } from './lib/koreanOcrParser';
+import { buildVirtualDemoDataset } from './lib/demoDataset';
 import {
   ASSET_TYPE_LABELS,
+  buildSelfFilingSummary,
   BUSINESS_TYPE_LABELS,
   calculateBalanceDDay,
   calculateBidRatio,
@@ -70,12 +77,6 @@ import {
   type BookkeepingModeChoice,
   type TransactionFlow,
 } from './lib/taxBookkeepingEngine';
-import {
-  generateEvidencePdf,
-  generateFullTaxPackage,
-  generateSimplifiedLedgerExcel,
-  triggerBrowserDownload,
-} from './lib/taxExportPackage';
 import { clearAccessToken, hasValidAccessToken, initGoogleAuth } from './services/googleAuth';
 import {
   buildStandardEvidenceFilename,
@@ -89,6 +90,7 @@ import type {
   AuctionCase,
   AuctionDocument,
   BusinessEntity,
+  DocumentBlob,
   ExportBatch,
   LedgerEntry,
   SaleType,
@@ -96,22 +98,59 @@ import type {
 } from './types/domain';
 import { GoogleAuthButton } from './components/GoogleAuthButton';
 import { BusinessSelectorView } from './components/BusinessSelectorView';
-import { CaseModal } from './components/CaseModal';
-import { CaseDetailView } from './components/CaseDetailView';
-import { SmartCaptureModal, type SmartCaptureSavePayload } from './components/SmartCaptureModal';
-import { LedgerView } from './components/LedgerView';
-import { TaxExportView } from './components/TaxExportView';
-import { SettingsView } from './components/SettingsView';
-import { InboxView } from './components/InboxView';
 import { ConfirmDriveModal, type DriveConfirmDetails } from './components/ConfirmDriveModal';
+import { ConfirmModal, type ConfirmModalConfig } from './components/ConfirmModal';
+import { LandingView } from './components/LandingView';
+import { MonthlyCashflowChart } from './components/MonthlyCashflowChart';
+import type { SmartCaptureSavePayload } from './components/SmartCaptureModal';
+import type { LegalTab } from './components/LegalModal';
+
+const CaseModal = lazy(() => import('./components/CaseModal').then((m) => ({ default: m.CaseModal })));
+const CaseDetailView = lazy(() =>
+  import('./components/CaseDetailView').then((m) => ({ default: m.CaseDetailView }))
+);
+const SmartCaptureModal = lazy(() =>
+  import('./components/SmartCaptureModal').then((m) => ({ default: m.SmartCaptureModal }))
+);
+const LedgerView = lazy(() => import('./components/LedgerView').then((m) => ({ default: m.LedgerView })));
+const TaxExportView = lazy(() =>
+  import('./components/TaxExportView').then((m) => ({ default: m.TaxExportView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const InboxView = lazy(() => import('./components/InboxView').then((m) => ({ default: m.InboxView })));
+const LegalModal = lazy(() => import('./components/LegalModal').then((m) => ({ default: m.LegalModal })));
 
 type NavTab = 'inbox' | 'cases' | 'ledger' | 'export' | 'settings';
+
+const LAST_BIZ_KEY_PREFIX = 'auction_ledger_last_biz_';
+
+function stripDemoParamFromUrl(): void {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('demo')) {
+      url.searchParams.delete('demo');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    }
+  } catch {
+    // Ignore history restrictions
+  }
+}
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [driveConnected, setDriveConnected] = useState(false);
   const [authNotice, setAuthNotice] = useState<{ message: string; showExternalLink?: boolean } | null>(null);
+
+  const [demoMode, setDemoMode] = useState(false);
+  const [demoBlobs, setDemoBlobs] = useState<Record<string, DocumentBlob>>({});
+  const [seedingDemo, setSeedingDemo] = useState(false);
+  const [legalModal, setLegalModal] = useState<{ open: boolean; tab: LegalTab }>({
+    open: false,
+    tab: 'privacy',
+  });
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [businesses, setBusinesses] = useState<BusinessEntity[]>([]);
@@ -151,8 +190,46 @@ export function App() {
   } | null>(null);
   const [driveActionBusy, setDriveActionBusy] = useState(false);
 
+  // In-app confirmation modal replacing browser window.confirm
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    config: ConfirmModalConfig;
+    run: () => Promise<void>;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const resetAllWorkspaceState = useCallback(() => {
+    setActiveBusinessId(null);
+    setSelectedCaseId(null);
+    setSaleTypeFilter('all');
+    setCaseKeyword('');
+    setCaseModalOpen(false);
+    setEditingCase(null);
+    setCaptureOpen(false);
+    setCaptureInboxItem(null);
+    setEditingLedgerEntry(null);
+    setPreviewDoc(null);
+    setPendingDriveAction(null);
+    setPendingConfirm(null);
+  }, []);
+
+  const persistActiveBusiness = useCallback((uid: string | undefined, bizId: string | null) => {
+    setActiveBusinessId(bizId);
+    if (!uid) return;
+    try {
+      const key = `${LAST_BIZ_KEY_PREFIX}${uid}`;
+      if (bizId) localStorage.setItem(key, bizId);
+      else localStorage.removeItem(key);
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  }, []);
+
   useEffect(() => {
     initGoogleAuth();
+    consumePendingRedirectAuth().then((gotToken) => {
+      if (gotToken) setDriveConnected(true);
+    });
+
     let unsubProfile: (() => void) | null = null;
     let unsubBusinesses: (() => void) | null = null;
     let unsubCases: (() => void) | null = null;
@@ -176,16 +253,42 @@ export function App() {
           null;
     };
 
+    const handleSubError = (err: Error) => {
+      setBanner({ type: 'danger', text: err.message });
+    };
+
     const unsubAuth = onAuthStateChanged(auth, (nextUser) => {
       cleanupSubs();
+      resetAllWorkspaceState();
       setUser(nextUser);
       setAuthReady(true);
-      setActiveBusinessId(null);
-      setSelectedCaseId(null);
 
       if (!nextUser) {
         clearAccessToken();
         setDriveConnected(false);
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('demo') === '1') {
+          const demo = buildVirtualDemoDataset('demo-user');
+          setDemoMode(true);
+          setProfile(demo.profile);
+          setBusinesses(demo.businesses);
+          setBusinessesLoaded(true);
+          setActiveBusinessId(demo.businesses[0]?.id || null);
+          setAllCases(demo.cases);
+          setAllDocuments(demo.documents);
+          setAllEntries(demo.entries);
+          setAllBatches(demo.batches);
+          setDemoBlobs(demo.blobs);
+          const tabParam = params.get('tab');
+          if (tabParam === 'inbox' || tabParam === 'ledger' || tabParam === 'export' || tabParam === 'settings') {
+            setActiveTab(tabParam);
+          } else {
+            setActiveTab('cases');
+          }
+          return;
+        }
+        setDemoMode(false);
+        setDemoBlobs({});
         setProfile(null);
         setBusinesses([]);
         setBusinessesLoaded(false);
@@ -196,24 +299,103 @@ export function App() {
         return;
       }
 
+      stripDemoParamFromUrl();
+      setDemoMode(false);
+      setDemoBlobs({});
       setBusinessesLoaded(false);
       setDriveConnected(hasValidAccessToken());
-      unsubProfile = subscribeUserProfile(nextUser.uid, setProfile);
-      unsubBusinesses = subscribeBusinesses(nextUser.uid, (list) => {
-        setBusinesses(list);
-        setBusinessesLoaded(true);
-      });
-      unsubCases = subscribeAuctionCases(nextUser.uid, setAllCases);
-      unsubDocs = subscribeDocuments(nextUser.uid, setAllDocuments);
-      unsubEntries = subscribeLedgerEntries(nextUser.uid, setAllEntries);
-      unsubBatches = subscribeExportBatches(nextUser.uid, setAllBatches);
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (tabParam === 'inbox' || tabParam === 'ledger' || tabParam === 'export' || tabParam === 'settings') {
+        setActiveTab(tabParam);
+      }
+
+      let restoredOnce = false;
+      unsubProfile = subscribeUserProfile(nextUser.uid, setProfile, handleSubError);
+      unsubBusinesses = subscribeBusinesses(
+        nextUser.uid,
+        (list) => {
+          setBusinesses(list);
+          setBusinessesLoaded(true);
+          if (!restoredOnce) {
+            restoredOnce = true;
+            try {
+              const savedId = localStorage.getItem(`${LAST_BIZ_KEY_PREFIX}${nextUser.uid}`);
+              if (savedId && list.some((b) => b.id === savedId)) {
+                setActiveBusinessId(savedId);
+              }
+            } catch {
+              // Ignore localStorage access errors
+            }
+          }
+        },
+        (err) => {
+          setBusinessesLoaded(true);
+          handleSubError(err);
+        }
+      );
+      unsubCases = subscribeAuctionCases(nextUser.uid, setAllCases, handleSubError);
+      unsubDocs = subscribeDocuments(nextUser.uid, setAllDocuments, handleSubError);
+      unsubEntries = subscribeLedgerEntries(nextUser.uid, setAllEntries, handleSubError);
+      unsubBatches = subscribeExportBatches(nextUser.uid, setAllBatches, handleSubError);
     });
 
     return () => {
       cleanupSubs();
       unsubAuth();
     };
-  }, []);
+  }, [resetAllWorkspaceState]);
+
+  // ESC key handler for preview image modal
+  useEffect(() => {
+    if (!previewDoc) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewDoc(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [previewDoc]);
+
+  const startDemoMode = () => {
+    const demo = buildVirtualDemoDataset('demo-user');
+    setDemoMode(true);
+    setProfile(demo.profile);
+    setBusinesses(demo.businesses);
+    setBusinessesLoaded(true);
+    setActiveBusinessId(demo.businesses[0]?.id || null);
+    setAllCases(demo.cases);
+    setAllDocuments(demo.documents);
+    setAllEntries(demo.entries);
+    setAllBatches(demo.batches);
+    setDemoBlobs(demo.blobs);
+    setActiveTab('cases');
+    setSelectedCaseId(null);
+    setSaleTypeFilter('all');
+    setCaseKeyword('');
+    setBanner({
+      type: 'info',
+      text: '가상 데이터 체험 모드가 시작되었습니다! [한빛부동산매매(매출 8천만↑ 복식부기)]와 [김한빛 주택임대(면세 간편장부)]를 자유롭게 전환하며 모든 기능을 눌러보세요.',
+    });
+  };
+
+  const exitDemoMode = () => {
+    stripDemoParamFromUrl();
+    resetAllWorkspaceState();
+    setDemoMode(false);
+    setDemoBlobs({});
+    setProfile(null);
+    setBusinesses([]);
+    setBusinessesLoaded(false);
+    setAllCases([]);
+    setAllDocuments([]);
+    setAllEntries([]);
+    setAllBatches([]);
+    setBanner(null);
+  };
 
   const activeBusiness = useMemo(
     () => businesses.find((b) => b.id === activeBusinessId) || null,
@@ -222,8 +404,6 @@ export function App() {
 
   const primaryBusinessId = businesses[0]?.id;
 
-  // Scope all records strictly to the currently logged-in business entity
-  // (Legacy records created before multi-business support default to the user's first business)
   const cases = useMemo(() => {
     if (!activeBusiness) return [];
     return allCases.filter(
@@ -300,15 +480,111 @@ export function App() {
     }
   };
 
+  const handleSeedDemoToRealAccount = async () => {
+    const current = await ensureSignedIn(false);
+    if (!current || !activeBusiness) return;
+    setSeedingDemo(true);
+    try {
+      const sample = buildVirtualDemoDataset(current.uid);
+      const biz1Cases = sample.cases.filter((c) => c.businessId === 'demo-biz-1');
+      const idMap = new Map<string, string>();
+      for (const sc of biz1Cases) {
+        const newCaseId = await createAuctionCase(current.uid, {
+          businessId: activeBusiness.id,
+          assetType: sc.assetType,
+          caseNumber: sc.caseNumber,
+          courtName: sc.courtName,
+          title: sc.title,
+          taxType: sc.taxType,
+          winningBidAmount: sc.winningBidAmount,
+          depositAmount: sc.depositAmount,
+          bidDate: sc.bidDate,
+          balanceDueDate: sc.balanceDueDate,
+          status: sc.status,
+          metadata: sc.metadata,
+          checklist: sc.checklist,
+        });
+        idMap.set(sc.id, newCaseId);
+      }
+
+      const workingEntries = [...entries];
+      const biz1Entries = sample.entries.filter((e) => e.businessId === 'demo-biz-1');
+      for (const se of biz1Entries) {
+        const mappedCaseId = idMap.get(se.caseId);
+        if (!mappedCaseId) continue;
+        const freshEvCode = generateNextEvidenceCode(workingEntries, se.transactionDate);
+        const payload = {
+          businessId: activeBusiness.id,
+          caseId: mappedCaseId,
+          evidenceCode: freshEvCode,
+          transactionDate: se.transactionDate,
+          ledgerSection: se.ledgerSection,
+          auctionCategory: se.auctionCategory,
+          description: se.description,
+          counterpartyName: se.counterpartyName,
+          counterpartyBizNo: se.counterpartyBizNo,
+          supplyAmount: se.supplyAmount,
+          vatAmount: se.vatAmount,
+          totalAmount: se.totalAmount,
+          paymentMethod: se.paymentMethod,
+          evidenceType: se.evidenceType,
+          isVatDeductible: se.isVatDeductible,
+          expenditureNature: se.expenditureNature,
+          warningFlags: se.warningFlags,
+          isVerified: se.isVerified,
+          memo: se.memo,
+        };
+        await createLedgerEntry(current.uid, payload);
+        workingEntries.push({
+          id: `tmp-${freshEvCode}`,
+          ownerId: current.uid,
+          ...payload,
+          createdAt: '',
+          updatedAt: '',
+        });
+      }
+      setBanner({
+        type: 'success',
+        text: `[${activeBusiness.businessName}]에 경매·공매·일반매매 샘플 물건 3건과 수입·지출 장부 ${biz1Entries.length}건이 등록되었습니다!`,
+      });
+    } catch (err) {
+      setBanner({
+        type: 'danger',
+        text: err instanceof Error ? err.message : '샘플 데이터 생성 중 오류가 발생했습니다.',
+      });
+    } finally {
+      setSeedingDemo(false);
+    }
+  };
+
   const handleCreateBusiness = async (
     data: Omit<BusinessEntity, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
     createDriveFolderNow: boolean
   ) => {
+    if (demoMode) {
+      const nowIso = new Date().toISOString();
+      const newBiz: BusinessEntity = {
+        id: `demo-biz-${Date.now()}`,
+        ownerId: 'demo-user',
+        ...data,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      setBusinesses((prev) => [newBiz, ...prev]);
+      setActiveBusinessId(newBiz.id);
+      setActiveTab('cases');
+      setSelectedCaseId(null);
+      setBanner({
+        type: 'success',
+        text: `[${data.businessName}] 체험 사업자가 생성되어 로그인되었습니다.`,
+      });
+      return;
+    }
+
     const current = await ensureSignedIn(createDriveFolderNow);
     if (!current) throw new Error('Google 로그인 후 사업자를 등록할 수 있습니다.');
 
     const newId = await createBusinessEntity(current.uid, data);
-    // Sync default root profile if not created yet
     if (!profile) {
       await saveUserProfile(current.uid, {
         businessType: data.businessType,
@@ -327,7 +603,7 @@ export function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    setActiveBusinessId(newId);
+    persistActiveBusiness(current.uid, newId);
     setActiveTab('cases');
     setSelectedCaseId(null);
 
@@ -338,7 +614,7 @@ export function App() {
           actionLabel: '새 사업자 전용 Google Drive 폴더 생성',
           targetDescription: `/낙찰장부_아카이브/${folderLabel}`,
           itemCount: 1,
-          detailNote: '이 사업자의 모든 경매 사건 증빙과 세무사 전달 패키지가 이 폴더에 분리 보관됩니다.',
+          detailNote: '이 사업자의 모든 물건 증빙과 세무사 전달 패키지가 이 폴더에 분리 보관됩니다.',
         },
         run: async () => {
           const rootId = await ensureArchiveRootFolder(profile?.driveRootFolderId);
@@ -369,6 +645,13 @@ export function App() {
 
   const handleCreateDriveFolderForActiveBusiness = async () => {
     if (!activeBusiness) return;
+    if (demoMode) {
+      setBanner({
+        type: 'info',
+        text: '체험 모드에서는 Google Drive 연동이 비활성화됩니다. Google 계정으로 로그인하면 사업자별 전용 Drive 폴더를 자동 생성할 수 있습니다.',
+      });
+      return;
+    }
     const current = await ensureSignedIn(true);
     if (!current) return;
     const folderLabel = formatBusinessFolderName(activeBusiness);
@@ -401,60 +684,151 @@ export function App() {
   };
 
   const handleDeleteBusiness = async (b: BusinessEntity) => {
-    if (!window.confirm(`[${b.businessName}] 사업자를 삭제할까요?`)) return;
-    await deleteBusinessEntity(b.id);
-    if (activeBusinessId === b.id) setActiveBusinessId(null);
-    setBanner({ type: 'info', text: `[${b.businessName}] 사업자가 삭제되었습니다.` });
+    setPendingConfirm({
+      config: {
+        title: '사업자 삭제',
+        message: `[${b.businessName}] 사업자를 삭제할까요?\n삭제된 사업자는 복구할 수 없습니다.`,
+        confirmLabel: '사업자 삭제',
+        destructive: true,
+      },
+      run: async () => {
+        if (demoMode) {
+          setBusinesses((prev) => prev.filter((x) => x.id !== b.id));
+          if (activeBusinessId === b.id) setActiveBusinessId(null);
+          setBanner({ type: 'info', text: `[${b.businessName}] 체험 사업자가 삭제되었습니다.` });
+          return;
+        }
+        await deleteBusinessEntity(b.id);
+        if (activeBusinessId === b.id) persistActiveBusiness(user?.uid, null);
+        setBanner({ type: 'info', text: `[${b.businessName}] 사업자가 삭제되었습니다.` });
+      },
+    });
+  };
+
+  const handleDeleteAllUserData = () => {
+    if (demoMode) {
+      exitDemoMode();
+      return;
+    }
+    if (!user) return;
+    setPendingConfirm({
+      config: {
+        title: '계정 내 모든 저장 데이터 완전 삭제',
+        message:
+          '등록된 모든 사업자, 물건, 세무장부 내역, 업로드된 증빙 사진 및 내보내기 이력이 즉시 영구 삭제되며 자동으로 로그아웃됩니다.\n(Google Drive에 직접 백업된 파일은 본인 드라이브에 유지됩니다.)\n\n정말로 모든 데이터를 삭제하시겠습니까?',
+        confirmLabel: '전체 데이터 영구 삭제',
+        destructive: true,
+      },
+      run: async () => {
+        const uid = user.uid;
+        const count = await deleteAllUserData(uid);
+        try {
+          localStorage.removeItem(`${LAST_BIZ_KEY_PREFIX}${uid}`);
+        } catch {
+          // Ignore storage error
+        }
+        await signOutUser();
+        setBanner({
+          type: 'info',
+          text: `계정 내 저장 데이터 ${count}건이 완전히 삭제되었으며 안전하게 로그아웃되었습니다.`,
+        });
+      },
+    });
   };
 
   const handleSaveCase = async (
     payload: Omit<AuctionCase, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>
   ) => {
-    const current = await ensureSignedIn(false);
-    if (!current) throw new Error('Google 로그인 후 사건을 저장할 수 있습니다.');
     if (!activeBusiness) throw new Error('먼저 로그인할 사업자를 선택해 주세요.');
-
     const scopedPayload = {
       ...payload,
       businessId: activeBusiness.id,
     };
 
+    if (demoMode) {
+      const nowIso = new Date().toISOString();
+      if (editingCase) {
+        setAllCases((prev) =>
+          prev.map((c) => (c.id === editingCase.id ? { ...c, ...scopedPayload, updatedAt: nowIso } : c))
+        );
+        setBanner({ type: 'success', text: `[${payload.caseNumber}] 물건 정보가 수정되었습니다.` });
+      } else {
+        const newId = `demo-case-${Date.now()}`;
+        const created: AuctionCase = {
+          id: newId,
+          ownerId: 'demo-user',
+          ...scopedPayload,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setAllCases((prev) => [created, ...prev]);
+        setSelectedCaseId(newId);
+        setBanner({
+          type: 'success',
+          text: `[${activeBusiness.businessName}]에 [${payload.caseNumber}] 물건이 등록되었습니다.`,
+        });
+      }
+      setEditingCase(null);
+      return;
+    }
+
+    const current = await ensureSignedIn(false);
+    if (!current) throw new Error('Google 로그인 후 물건을 저장할 수 있습니다.');
+
     if (editingCase) {
       await updateAuctionCase(editingCase.id, scopedPayload);
-      setBanner({ type: 'success', text: `[${payload.caseNumber}] 사건 정보가 수정되었습니다.` });
+      setBanner({ type: 'success', text: `[${payload.caseNumber}] 물건 정보가 수정되었습니다.` });
     } else {
       const id = await createAuctionCase(current.uid, scopedPayload);
       setSelectedCaseId(id);
       setBanner({
         type: 'success',
-        text: `[${activeBusiness.businessName}]에 [${payload.caseNumber}] 사건이 등록되었습니다.`,
+        text: `[${activeBusiness.businessName}]에 [${payload.caseNumber}] 물건이 등록되었습니다.`,
       });
     }
     setEditingCase(null);
   };
 
   const handleDeleteCase = async (c: AuctionCase) => {
-    if (!window.confirm(`[${c.caseNumber}] ${c.title} 사건을 삭제할까요?`)) return;
-    await deleteAuctionCase(c.id);
-    if (selectedCaseId === c.id) setSelectedCaseId(null);
-    setBanner({ type: 'info', text: '사건이 삭제되었습니다.' });
+    const linkedEntries = entries.filter((e) => e.caseId === c.id).length;
+    const linkedDocs = documents.filter((d) => d.caseId === c.id).length;
+    setPendingConfirm({
+      config: {
+        title: '물건 및 연결 데이터 삭제',
+        message: `[${c.caseNumber}] ${c.title} 물건을 삭제할까요?\n연결된 세무장부 ${linkedEntries}건과 증빙 서류 ${linkedDocs}건도 함께 삭제됩니다.`,
+        confirmLabel: '물건 영구 삭제',
+        destructive: true,
+      },
+      run: async () => {
+        if (demoMode) {
+          setAllCases((prev) => prev.filter((x) => x.id !== c.id));
+          setAllEntries((prev) => prev.filter((e) => e.caseId !== c.id));
+          setAllDocuments((prev) => prev.filter((d) => d.caseId !== c.id));
+          setDemoBlobs((prev) => {
+            const next = { ...prev };
+            for (const key of Object.keys(next)) {
+              if (next[key].caseId === c.id) delete next[key];
+            }
+            return next;
+          });
+          if (selectedCaseId === c.id) setSelectedCaseId(null);
+          setBanner({ type: 'info', text: '물건 및 연결된 장부·증빙이 삭제되었습니다.' });
+          return;
+        }
+        const current = await ensureSignedIn(false);
+        if (!current) return;
+        await deleteAuctionCaseCascade(current.uid, c.id);
+        if (selectedCaseId === c.id) setSelectedCaseId(null);
+        setBanner({ type: 'info', text: '물건 및 연결된 장부·증빙이 일괄 삭제되었습니다.' });
+      },
+    });
   };
 
-  const handleQuickPostAcquisition = async (c: AuctionCase) => {
-    const current = await ensureSignedIn(false);
-    if (!current || !activeBusiness) return;
-    if (c.winningBidAmount <= 0) {
-      setBanner({ type: 'info', text: '낙찰가가 0원입니다. 기본정보 수정에서 낙찰가를 먼저 입력해 주세요.' });
-      return;
-    }
-    const existingBidEntries = entries.filter(
-      (e) => e.caseId === c.id && e.auctionCategory === '낙찰가/잔금'
-    );
-    if (existingBidEntries.length > 0) {
-      const ok = window.confirm(
-        `이미 이 사건에 '낙찰가/잔금' 항목이 ${existingBidEntries.length}건 기장되어 있습니다. 추가로 기장할까요?`
-      );
-      if (!ok) return;
+  const runQuickPostAcquisition = async (c: AuctionCase) => {
+    if (!activeBusiness) return;
+    if (!demoMode) {
+      const current = await ensureSignedIn(false);
+      if (!current) return;
     }
 
     const saleType = getCaseSaleType(c);
@@ -469,120 +843,164 @@ export function App() {
     const balance = Math.max(0, c.winningBidAmount - deposit);
     const workingEntries = [...entries];
     let createdCount = 0;
+    const ownerUid = demoMode ? 'demo-user' : auth.currentUser?.uid || '';
 
-    if (deposit > 0) {
-      const txDate = c.bidDate || todayISO();
-      const evCode = generateNextEvidenceCode(workingEntries, txDate);
-      await createLedgerEntry(current.uid, {
-        businessId: activeBusiness.id,
-        caseId: c.id,
-        evidenceCode: evCode,
-        transactionDate: txDate,
-        ledgerSection: 'fixed_asset',
-        auctionCategory: '낙찰가/잔금',
-        description: isGeneralSale
-          ? `[${c.caseNumber}] 매매 계약금 지급`
-          : `[${c.caseNumber}] 입찰보증금 납부`,
-        counterpartyName: defaultParty,
-        counterpartyBizNo: '',
-        supplyAmount: deposit,
-        vatAmount: 0,
-        totalAmount: deposit,
-        paymentMethod: payMethod,
-        evidenceType: evType,
-        isVatDeductible: false,
-        expenditureNature: 'acquisition',
-        warningFlags: [],
-        isVerified: true,
-        memo: isGeneralSale
-          ? '물건 기본정보에서 원클릭 자동 기장됨 (계약금)'
-          : '물건 기본정보에서 원클릭 자동 기장됨 (입찰보증금)',
+    const persistEntry = async (
+      entryData: Omit<LedgerEntry, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>
+    ) => {
+      if (demoMode) {
+        const nowIso = new Date().toISOString();
+        const created: LedgerEntry = {
+          id: `demo-ent-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          ownerId: 'demo-user',
+          ...entryData,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setAllEntries((prev) => [created, ...prev]);
+      } else {
+        await createLedgerEntry(ownerUid, entryData);
+      }
+    };
+
+    try {
+      if (deposit > 0) {
+        const txDate = c.bidDate || todayISO();
+        const evCode = generateNextEvidenceCode(workingEntries, txDate);
+        const depPayload: Omit<LedgerEntry, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'> = {
+          businessId: activeBusiness.id,
+          caseId: c.id,
+          evidenceCode: evCode,
+          transactionDate: txDate,
+          ledgerSection: 'fixed_asset',
+          auctionCategory: '낙찰가/잔금',
+          description: isGeneralSale
+            ? `[${c.caseNumber}] 매매 계약금 지급`
+            : `[${c.caseNumber}] 입찰보증금 납부`,
+          counterpartyName: defaultParty,
+          counterpartyBizNo: '',
+          supplyAmount: deposit,
+          vatAmount: 0,
+          totalAmount: deposit,
+          paymentMethod: payMethod,
+          evidenceType: evType,
+          isVatDeductible: false,
+          expenditureNature: 'acquisition',
+          warningFlags: [],
+          isVerified: true,
+          memo: isGeneralSale
+            ? '물건 기본정보에서 원클릭 자동 기장됨 (계약금)'
+            : '물건 기본정보에서 원클릭 자동 기장됨 (입찰보증금)',
+        };
+        await persistEntry(depPayload);
+        workingEntries.push({
+          id: 'tmp-dep',
+          ownerId: ownerUid,
+          ...depPayload,
+          createdAt: '',
+          updatedAt: '',
+        });
+        createdCount++;
+      }
+
+      if (balance > 0) {
+        const txDate = c.balanceDueDate || todayISO();
+        const evCode = generateNextEvidenceCode(workingEntries, txDate);
+        await persistEntry({
+          businessId: activeBusiness.id,
+          caseId: c.id,
+          evidenceCode: evCode,
+          transactionDate: txDate,
+          ledgerSection: 'fixed_asset',
+          auctionCategory: '낙찰가/잔금',
+          description: isGeneralSale
+            ? deposit > 0
+              ? `[${c.caseNumber}] 매매 잔금 지급`
+              : `[${c.caseNumber}] 매매대금 전액 지급`
+            : deposit > 0
+              ? `[${c.caseNumber}] 경락잔금 납부`
+              : `[${c.caseNumber}] 낙찰대금 전액 납부`,
+          counterpartyName: defaultParty,
+          counterpartyBizNo: '',
+          supplyAmount: balance,
+          vatAmount: 0,
+          totalAmount: balance,
+          paymentMethod: payMethod,
+          evidenceType: evType,
+          isVatDeductible: false,
+          expenditureNature: 'acquisition',
+          warningFlags: [],
+          isVerified: true,
+          memo: isGeneralSale
+            ? deposit > 0
+              ? '물건 기본정보에서 원클릭 자동 기장됨 (매매잔금)'
+              : '물건 기본정보에서 원클릭 자동 기장됨 (매매가)'
+            : deposit > 0
+              ? '물건 기본정보에서 원클릭 자동 기장됨 (잔금)'
+              : '물건 기본정보에서 원클릭 자동 기장됨 (낙찰가)',
+        });
+        createdCount++;
+      }
+
+      if (c.status === 'won') {
+        if (demoMode) {
+          setAllCases((prev) => prev.map((x) => (x.id === c.id ? { ...x, status: 'balance_paid' } : x)));
+        } else {
+          await updateAuctionCase(c.id, { status: 'balance_paid' });
+        }
+      }
+
+      setBanner({
+        type: 'success',
+        text:
+          createdCount === 2
+            ? `${isGeneralSale ? '계약금' : '입찰보증금'}(${formatKRW(deposit)})과 잔금(${formatKRW(balance)})이 고정자산(취득원가)으로 자동 기장되었습니다.`
+            : `${isGeneralSale ? '매매가' : '낙찰가'}(${formatKRW(c.winningBidAmount)})가 고정자산(취득원가)으로 자동 기장되었습니다.`,
       });
-      workingEntries.push({
-        id: 'tmp-dep',
-        ownerId: current.uid,
-        businessId: activeBusiness.id,
-        caseId: c.id,
-        evidenceCode: evCode,
-        transactionDate: txDate,
-        ledgerSection: 'fixed_asset',
-        auctionCategory: '낙찰가/잔금',
-        description: '',
-        counterpartyName: '',
-        counterpartyBizNo: '',
-        supplyAmount: deposit,
-        vatAmount: 0,
-        totalAmount: deposit,
-        paymentMethod: payMethod,
-        evidenceType: evType,
-        isVatDeductible: false,
-        expenditureNature: 'acquisition',
-        warningFlags: [],
-        isVerified: true,
-        memo: '',
-        createdAt: '',
-        updatedAt: '',
+    } catch (err) {
+      setBanner({
+        type: 'danger',
+        text: err instanceof Error ? err.message : '취득원가 자동 기장 중 오류가 발생했습니다.',
       });
-      createdCount++;
     }
+  };
 
-    if (balance > 0) {
-      const txDate = c.balanceDueDate || todayISO();
-      const evCode = generateNextEvidenceCode(workingEntries, txDate);
-      await createLedgerEntry(current.uid, {
-        businessId: activeBusiness.id,
-        caseId: c.id,
-        evidenceCode: evCode,
-        transactionDate: txDate,
-        ledgerSection: 'fixed_asset',
-        auctionCategory: '낙찰가/잔금',
-        description: isGeneralSale
-          ? deposit > 0
-            ? `[${c.caseNumber}] 매매 잔금 지급`
-            : `[${c.caseNumber}] 매매대금 전액 지급`
-          : deposit > 0
-            ? `[${c.caseNumber}] 경락잔금 납부`
-            : `[${c.caseNumber}] 낙찰대금 전액 납부`,
-        counterpartyName: defaultParty,
-        counterpartyBizNo: '',
-        supplyAmount: balance,
-        vatAmount: 0,
-        totalAmount: balance,
-        paymentMethod: payMethod,
-        evidenceType: evType,
-        isVatDeductible: false,
-        expenditureNature: 'acquisition',
-        warningFlags: [],
-        isVerified: true,
-        memo: isGeneralSale
-          ? deposit > 0
-            ? '물건 기본정보에서 원클릭 자동 기장됨 (매매잔금)'
-            : '물건 기본정보에서 원클릭 자동 기장됨 (매매가)'
-          : deposit > 0
-            ? '물건 기본정보에서 원클릭 자동 기장됨 (잔금)'
-            : '물건 기본정보에서 원클릭 자동 기장됨 (낙찰가)',
+  const handleQuickPostAcquisition = async (c: AuctionCase) => {
+    if (!activeBusiness) return;
+    if (c.winningBidAmount <= 0) {
+      setBanner({ type: 'info', text: '취득가가 0원입니다. 기본정보 수정에서 금액을 먼저 입력해 주세요.' });
+      return;
+    }
+    const existingBidEntries = entries.filter(
+      (e) => e.caseId === c.id && e.auctionCategory === '낙찰가/잔금'
+    );
+    if (existingBidEntries.length > 0) {
+      setPendingConfirm({
+        config: {
+          title: '중복 기장 확인',
+          message: `이미 이 물건에 '낙찰가/잔금' 항목이 ${existingBidEntries.length}건 기장되어 있습니다.\n추가로 기장할까요?`,
+          confirmLabel: '추가 기장',
+        },
+        run: () => runQuickPostAcquisition(c),
       });
-      createdCount++;
+      return;
     }
-
-    if (c.status === 'won') {
-      await updateAuctionCase(c.id, { status: 'balance_paid' });
-    }
-
-    setBanner({
-      type: 'success',
-      text:
-        createdCount === 2
-          ? `${isGeneralSale ? '계약금' : '입찰보증금'}(${formatKRW(deposit)})과 잔금(${formatKRW(balance)})이 고정자산(취득원가)으로 자동 기장되었습니다.`
-          : `${isGeneralSale ? '매매가' : '낙찰가'}(${formatKRW(c.winningBidAmount)})가 고정자산(취득원가)으로 자동 기장되었습니다.`,
-    });
+    await runQuickPostAcquisition(c);
   };
 
   const handleToggleChecklist = async (c: AuctionCase, itemId: string) => {
     const updated = c.checklist.map((item) =>
       item.id === itemId ? { ...item, done: !item.done } : item
     );
-    await updateAuctionCase(c.id, { checklist: updated });
+    if (demoMode) {
+      setAllCases((prev) => prev.map((x) => (x.id === c.id ? { ...x, checklist: updated } : x)));
+      return;
+    }
+    try {
+      await updateAuctionCase(c.id, { checklist: updated });
+    } catch (err) {
+      setBanner({ type: 'danger', text: err instanceof Error ? err.message : '체크리스트 저장 오류' });
+    }
   };
 
   const handleQuickUploadBatch = async (params: {
@@ -590,8 +1008,48 @@ export function App() {
     memo: string;
     photos: Array<{ filename: string; compressed: CompressedImageResult }>;
   }) => {
+    if (!activeBusiness) {
+      throw new Error('사업자 선택 후 전송할 수 있습니다.');
+    }
+    if (demoMode) {
+      const nowIso = new Date().toISOString();
+      const addedDocs: AuctionDocument[] = [];
+      const addedBlobs: Record<string, DocumentBlob> = {};
+      for (const photo of params.photos) {
+        const docId = `demo-doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const blobId = `demo-blob-${docId}`;
+        addedDocs.push({
+          id: docId,
+          ownerId: 'demo-user',
+          businessId: activeBusiness.id,
+          caseId: params.caseId || 'inbox',
+          docCategory: 'etc',
+          originalFilename: photo.filename,
+          mimeType: photo.compressed.mimeType,
+          ocrStatus: 'pending',
+          ocrConfidence: 0,
+          ocrSummary: params.memo || '',
+          blobId,
+          createdAt: nowIso,
+        });
+        addedBlobs[blobId] = {
+          id: blobId,
+          ownerId: 'demo-user',
+          documentId: docId,
+          caseId: params.caseId || 'inbox',
+          dataUrl: photo.compressed.dataUrl,
+          mimeType: photo.compressed.mimeType,
+          byteSize: photo.compressed.byteSize,
+          createdAt: nowIso,
+        };
+      }
+      setDemoBlobs((prev) => ({ ...prev, ...addedBlobs }));
+      setAllDocuments((prev) => [...addedDocs, ...prev]);
+      return;
+    }
+
     const current = await ensureSignedIn(false);
-    if (!current || !activeBusiness) {
+    if (!current) {
       throw new Error('Google 로그인 및 사업자 선택 후 전송할 수 있습니다.');
     }
     for (const photo of params.photos) {
@@ -694,16 +1152,204 @@ export function App() {
     setBanner({
       type: 'success',
       text: driveResult
-        ? `증빙(${payload.ledgerData.evidenceCode})이 [${business.businessName}] 간편장부 및 Google Drive 전용 폴더에 저장되었습니다.`
+        ? `증빙(${payload.ledgerData.evidenceCode})이 [${business.businessName}] 세무장부 및 Google Drive 전용 폴더에 저장되었습니다.`
         : payload.saveToLedger
-          ? `증빙(${payload.ledgerData.evidenceCode})이 [${business.businessName}] 간편장부에 자동 기장되었습니다.`
-          : '서류가 사건 서류함에 보관되었습니다.',
+          ? `증빙(${payload.ledgerData.evidenceCode})이 [${business.businessName}] 세무장부에 자동 기장되었습니다.`
+          : '서류가 물건 서류함에 보관되었습니다.',
     });
   };
 
+  const handleLoadBlob = useCallback(
+    async (blobId: string): Promise<DocumentBlob | null> => {
+      if (demoMode) {
+        return demoBlobs[blobId] || null;
+      }
+      return fetchDocumentBlob(blobId);
+    },
+    [demoMode, demoBlobs]
+  );
+
+  const handleToggleVerified = async (entry: LedgerEntry) => {
+    if (demoMode) {
+      setAllEntries((prev) =>
+        prev.map((e) => (e.id === entry.id ? { ...e, isVerified: !e.isVerified } : e))
+      );
+      return;
+    }
+    try {
+      await updateLedgerEntry(entry.id, { isVerified: !entry.isVerified });
+    } catch (err) {
+      setBanner({ type: 'danger', text: err instanceof Error ? err.message : '검수 상태 변경 오류' });
+    }
+  };
+
+  const handleDeleteEntry = async (entryId: string) => {
+    const target = entries.find((e) => e.id === entryId);
+    setPendingConfirm({
+      config: {
+        title: '세무장부 항목 삭제',
+        message: target
+          ? `[${target.evidenceCode}] ${target.description} (${formatKRW(target.totalAmount)}) 항목을 삭제할까요?`
+          : '선택한 세무장부 항목을 삭제할까요?',
+        confirmLabel: '항목 삭제',
+        destructive: true,
+      },
+      run: async () => {
+        if (demoMode) {
+          setAllEntries((prev) => prev.filter((e) => e.id !== entryId));
+          setBanner({ type: 'info', text: '장부 항목이 삭제되었습니다.' });
+          return;
+        }
+        await deleteLedgerEntry(entryId);
+        setBanner({ type: 'info', text: '장부 항목이 삭제되었습니다.' });
+      },
+    });
+  };
+
+  const handleDeleteDocument = async (docItem: AuctionDocument) => {
+    setPendingConfirm({
+      config: {
+        title: '증빙 서류 삭제',
+        message: `[${docItem.originalFilename}] 증빙 사진을 삭제할까요?`,
+        confirmLabel: '서류 삭제',
+        destructive: true,
+      },
+      run: async () => {
+        if (demoMode) {
+          setAllDocuments((prev) => prev.filter((d) => d.id !== docItem.id));
+          if (docItem.blobId) {
+            setDemoBlobs((prev) => {
+              const next = { ...prev };
+              delete next[docItem.blobId!];
+              return next;
+            });
+          }
+          setBanner({ type: 'info', text: '증빙 서류가 삭제되었습니다.' });
+          return;
+        }
+        await deleteDocumentAndBlob(docItem);
+        setBanner({ type: 'info', text: '증빙 서류가 삭제되었습니다.' });
+      },
+    });
+  };
+
+  const handleSaveBusinessSettings = async (
+    data: Partial<Omit<BusinessEntity, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>>
+  ) => {
+    if (!activeBusiness) return;
+    if (demoMode) {
+      const nowIso = new Date().toISOString();
+      setBusinesses((prev) =>
+        prev.map((b) => (b.id === activeBusiness.id ? { ...b, ...data, updatedAt: nowIso } : b))
+      );
+      return;
+    }
+    try {
+      await updateBusinessEntity(activeBusiness.id, data);
+    } catch (err) {
+      setBanner({ type: 'danger', text: err instanceof Error ? err.message : '사업자 정보 저장 오류' });
+      throw err;
+    }
+  };
+
   const handleSaveCapture = async (payload: SmartCaptureSavePayload) => {
+    if (!activeBusiness) throw new Error('사업자 선택 후 저장할 수 있습니다.');
+
+    if (demoMode) {
+      const nowIso = new Date().toISOString();
+      if (payload.editingEntryId) {
+        setAllEntries((prev) =>
+          prev.map((e) =>
+            e.id === payload.editingEntryId ? { ...e, ...payload.ledgerData, updatedAt: nowIso } : e
+          )
+        );
+        setEditingLedgerEntry(null);
+        setBanner({
+          type: 'success',
+          text: `장부 항목(${payload.ledgerData.evidenceCode})이 수정되었습니다.`,
+        });
+        return;
+      }
+
+      let documentId = payload.existingDocumentId;
+      if (payload.existingDocumentId) {
+        setAllDocuments((prev) =>
+          prev.map((d) =>
+            d.id === payload.existingDocumentId
+              ? {
+                  ...d,
+                  caseId: payload.caseId,
+                  docCategory: payload.docCategory,
+                  ocrStatus: payload.ocrStatus,
+                  ocrConfidence: payload.ocrConfidence,
+                  ocrSummary: payload.ocrSummary,
+                }
+              : d
+          )
+        );
+      } else if (payload.compressedImage) {
+        const docId = `demo-doc-${Date.now()}`;
+        const blobId = `demo-blob-${docId}`;
+        setDemoBlobs((prev) => ({
+          ...prev,
+          [blobId]: {
+            id: blobId,
+            ownerId: 'demo-user',
+            documentId: docId,
+            caseId: payload.caseId,
+            dataUrl: payload.compressedImage!.dataUrl,
+            mimeType: payload.compressedImage!.mimeType,
+            byteSize: payload.compressedImage!.byteSize,
+            createdAt: nowIso,
+          },
+        }));
+        setAllDocuments((prev) => [
+          {
+            id: docId,
+            ownerId: 'demo-user',
+            businessId: activeBusiness.id,
+            caseId: payload.caseId,
+            docCategory: payload.docCategory,
+            originalFilename: payload.originalFilename,
+            mimeType: payload.compressedImage!.mimeType,
+            ocrStatus: payload.ocrStatus,
+            ocrConfidence: payload.ocrConfidence,
+            ocrSummary: payload.ocrSummary,
+            blobId,
+            createdAt: nowIso,
+          },
+          ...prev,
+        ]);
+        documentId = docId;
+      }
+
+      if (payload.saveToLedger) {
+        setAllEntries((prev) => [
+          {
+            id: `demo-ent-${Date.now()}`,
+            ownerId: 'demo-user',
+            businessId: activeBusiness.id,
+            caseId: payload.caseId,
+            documentId,
+            ...payload.ledgerData,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          ...prev,
+        ]);
+      }
+      setCaptureInboxItem(null);
+      setBanner({
+        type: 'success',
+        text: payload.saveToLedger
+          ? `체험 장부에 증빙(${payload.ledgerData.evidenceCode})이 기장되었습니다.`
+          : '서류가 체험 물건 서류함에 보관되었습니다.',
+      });
+      return;
+    }
+
     const current = await ensureSignedIn(payload.uploadToDrive);
-    if (!current || !activeBusiness) throw new Error('Google 로그인 및 사업자 선택 후 저장할 수 있습니다.');
+    if (!current) throw new Error('Google 로그인 및 사업자 선택 후 저장할 수 있습니다.');
 
     if (payload.editingEntryId) {
       await updateLedgerEntry(payload.editingEntryId, {
@@ -729,10 +1375,10 @@ export function App() {
       const bizFolder = formatBusinessFolderName(activeBusiness);
       setPendingDriveAction({
         details: {
-          actionLabel: '증빙 이미지 사업자 전용 Google Drive 폴더 업로드 및 간편장부 기장',
+          actionLabel: '증빙 이미지 사업자 전용 Google Drive 폴더 업로드 및 세무장부 기장',
           targetDescription: `/낙찰장부_아카이브/${bizFolder}/[${ASSET_TYPE_LABELS[targetCase.assetType]}] ${targetCase.caseNumber}/${stdName}`,
           itemCount: 1,
-          detailNote: '확인 시 원본 증빙 이미지가 해당 사업자 전용 Drive 폴더에 업로드되고 간편장부에 링크가 함께 기록됩니다.',
+          detailNote: '확인 시 원본 증빙 이미지가 해당 사업자 전용 Drive 폴더에 업로드되고 세무장부에 링크가 함께 기록됩니다.',
         },
         run: async () => {
           const uploaded = await uploadEvidenceToDrive({
@@ -761,16 +1407,23 @@ export function App() {
 
   const handlePreviewDocument = async (docItem: AuctionDocument) => {
     if (!docItem.blobId) return;
-    const blob = await fetchDocumentBlob(docItem.blobId);
-    if (!blob) {
-      setBanner({ type: 'info', text: '저장된 이미지를 찾을 수 없습니다.' });
-      return;
+    try {
+      const blob = await handleLoadBlob(docItem.blobId);
+      if (!blob) {
+        setBanner({ type: 'info', text: '저장된 이미지를 찾을 수 없습니다.' });
+        return;
+      }
+      setPreviewDoc({
+        title: docItem.originalFilename,
+        dataUrl: blob.dataUrl,
+        driveUrl: docItem.driveWebUrl,
+      });
+    } catch (err) {
+      setBanner({
+        type: 'danger',
+        text: err instanceof Error ? err.message : '이미지를 불러오는 중 오류가 발생했습니다.',
+      });
     }
-    setPreviewDoc({
-      title: docItem.originalFilename,
-      dataUrl: blob.dataUrl,
-      driveUrl: docItem.driveWebUrl,
-    });
   };
 
   const handleGenerateExport = async (params: {
@@ -780,9 +1433,18 @@ export function App() {
     mode: 'excel' | 'pdf' | 'zip' | 'drive';
     bookkeepingMode: BookkeepingModeChoice;
     filteredEntries: LedgerEntry[];
+    allEntries: LedgerEntry[];
   }) => {
-    const current = await ensureSignedIn(params.mode === 'drive');
-    if (!current || !activeBusiness) return;
+    if (!activeBusiness) return;
+    if (demoMode && params.mode === 'drive') {
+      setBanner({
+        type: 'info',
+        text: '체험 모드에서는 엑셀(.xlsx)·증빙 PDF·ZIP 로컬 다운로드를 바로 테스트할 수 있습니다. Google Drive 저장은 로그인 후 이용 가능합니다.',
+      });
+      return;
+    }
+    const current = demoMode ? null : await ensureSignedIn(params.mode === 'drive');
+    if (!demoMode && !current) return;
 
     const targetCases =
       params.caseIdFilter === 'all'
@@ -792,20 +1454,52 @@ export function App() {
     setExportBusy(true);
     setBanner(null);
     try {
-      const blobsByDocId =
-        params.mode === 'excel' ? {} : await fetchAllUserBlobsByDocId(current.uid);
+      const exportMod = await import('./lib/taxExportPackage');
+      const docMapById = new Map(documents.map((d) => [d.id, d]));
+
+      let blobsByDocId: Record<string, DocumentBlob> = {};
+      if (params.mode !== 'excel') {
+        if (demoMode) {
+          blobsByDocId = Object.values(demoBlobs).reduce<Record<string, DocumentBlob>>((acc, b) => {
+            acc[b.documentId] = b;
+            return acc;
+          }, {});
+        } else {
+          const neededBlobIds = params.filteredEntries
+            .map((e) => (e.documentId ? docMapById.get(e.documentId)?.blobId : undefined))
+            .filter((id): id is string => Boolean(id));
+          blobsByDocId = await fetchBlobsByIds(neededBlobIds);
+        }
+      }
+
+      const recordBatch = async (batchPayload: Omit<ExportBatch, 'id' | 'ownerId' | 'createdAt'>) => {
+        if (demoMode) {
+          setAllBatches((prev) => [
+            {
+              id: `demo-batch-${Date.now()}`,
+              ownerId: 'demo-user',
+              ...batchPayload,
+              createdAt: new Date().toISOString(),
+            },
+            ...prev,
+          ]);
+        } else {
+          await createExportBatch(current!.uid, batchPayload);
+        }
+      };
 
       if (params.mode === 'excel') {
-        const res = await generateSimplifiedLedgerExcel({
+        const res = await exportMod.generateSimplifiedLedgerExcel({
           entries: params.filteredEntries,
+          allEntries: params.allEntries,
           cases: targetCases,
           profile: activeTaxProfile,
           periodStart: params.periodStart,
           periodEnd: params.periodEnd,
           bookkeepingMode: params.bookkeepingMode,
         });
-        triggerBrowserDownload(res.blob, res.filename);
-        await createExportBatch(current.uid, {
+        exportMod.triggerBrowserDownload(res.blob, res.filename);
+        await recordBatch({
           businessId: activeBusiness.id,
           periodStart: params.periodStart,
           periodEnd: params.periodEnd,
@@ -822,21 +1516,24 @@ export function App() {
       }
 
       if (params.mode === 'pdf') {
-        const res = await generateEvidencePdf({
+        const res = await exportMod.generateEvidencePdf({
           entries: params.filteredEntries,
+          allEntries: params.allEntries,
           cases: targetCases,
           blobsByDocId,
           profile: activeTaxProfile,
           periodStart: params.periodStart,
           periodEnd: params.periodEnd,
+          bookkeepingMode: params.bookkeepingMode,
         });
-        triggerBrowserDownload(res.blob, res.filename);
+        exportMod.triggerBrowserDownload(res.blob, res.filename);
         setBanner({ type: 'success', text: `증빙 합본 PDF(${res.filename})를 다운로드했습니다.` });
         return;
       }
 
-      const pkg = await generateFullTaxPackage({
+      const pkg = await exportMod.generateFullTaxPackage({
         entries: params.filteredEntries,
+        allEntries: params.allEntries,
         cases: targetCases,
         blobsByDocId,
         profile: activeTaxProfile,
@@ -846,8 +1543,8 @@ export function App() {
       });
 
       if (params.mode === 'zip') {
-        triggerBrowserDownload(pkg.zipBlob, pkg.zipFilename);
-        await createExportBatch(current.uid, {
+        exportMod.triggerBrowserDownload(pkg.zipBlob, pkg.zipFilename);
+        await recordBatch({
           businessId: activeBusiness.id,
           periodStart: params.periodStart,
           periodEnd: params.periodEnd,
@@ -861,16 +1558,17 @@ export function App() {
         });
         setBanner({
           type: 'success',
-          text: `세무사 전달 패키지(${pkg.zipFilename})가 생성되어 다운로드되었습니다.`,
+          text: `세무 신고 패키지(${pkg.zipFilename})가 생성되어 다운로드되었습니다.`,
         });
         return;
       }
 
+      if (!current) return;
       const bizFolder = formatBusinessFolderName(activeBusiness);
-      const folderLabel = `${params.periodStart}_${params.periodEnd}_세무사전달`;
+      const folderLabel = `${params.periodStart}_${params.periodEnd}_세무신고패키지`;
       setPendingDriveAction({
         details: {
-          actionLabel: '세무사 전달용 엑셀 및 증빙 합본 PDF 사업자 전용 Drive 업로드',
+          actionLabel: '세무 신고용 엑셀 및 증빙 합본 PDF 사업자 전용 Drive 업로드',
           targetDescription: `/낙찰장부_아카이브/${bizFolder}/_기간별_세무사전달패키지/${folderLabel}`,
           itemCount: 2,
           detailNote: `${pkg.excelFilename} 및 ${pkg.pdfFilename} (총 ${params.filteredEntries.length}건 증빙 포함)`,
@@ -944,24 +1642,45 @@ export function App() {
     }
   };
 
+  const executePendingConfirm = async () => {
+    if (!pendingConfirm) return;
+    setConfirmBusy(true);
+    try {
+      await pendingConfirm.run();
+      setPendingConfirm(null);
+    } catch (err) {
+      setBanner({
+        type: 'danger',
+        text: err instanceof Error ? err.message : '작업 처리 중 오류가 발생했습니다.',
+      });
+      setPendingConfirm(null);
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
+
   const selectedCase = useMemo(
     () => cases.find((c) => c.id === selectedCaseId) || null,
     [cases, selectedCaseId]
   );
 
+  const dashboardSummary = useMemo(
+    () => buildSelfFilingSummary(entries, cases, entries, activeTaxProfile),
+    [entries, cases, activeTaxProfile]
+  );
+
   const dashboardTotals = useMemo(() => {
-    let capital = 0;
-    let expense = 0;
-    let income = 0;
     let warningCount = 0;
     for (const e of entries) {
-      if (e.ledgerSection === 'fixed_asset') capital += e.totalAmount;
-      else if (e.ledgerSection === 'expense') expense += e.totalAmount;
-      else income += e.totalAmount;
       if (e.warningFlags.length > 0) warningCount++;
     }
-    return { capital, expense, income, warningCount };
-  }, [entries]);
+    return {
+      capital: dashboardSummary.totalFixedAsset,
+      expense: dashboardSummary.totalExpense,
+      income: dashboardSummary.totalIncomeSupply,
+      warningCount,
+    };
+  }, [entries, dashboardSummary]);
 
   const pendingInboxDocs = useMemo(
     () => documents.filter((d) => d.ocrStatus === 'pending'),
@@ -969,9 +1688,46 @@ export function App() {
   );
 
   const bookkeepingObligation = useMemo(
-    () => evaluateBookkeepingObligation(activeTaxProfile, dashboardTotals.income, 'auto'),
-    [activeTaxProfile, dashboardTotals.income]
+    () =>
+      evaluateBookkeepingObligation(
+        activeTaxProfile,
+        dashboardSummary.obligationSalesAmount,
+        'auto',
+        cases
+      ),
+    [activeTaxProfile, dashboardSummary.obligationSalesAmount, cases]
   );
+
+  // O(N) pre-computed stats per case
+  const caseStatsMap = useMemo(() => {
+    const map = new Map<string, { spent: number; income: number; entryCount: number; docCount: number }>();
+    for (const e of entries) {
+      const cur = map.get(e.caseId) || { spent: 0, income: 0, entryCount: 0, docCount: 0 };
+      cur.entryCount += 1;
+      if (e.ledgerSection === 'income') cur.income += e.totalAmount;
+      else cur.spent += e.totalAmount;
+      map.set(e.caseId, cur);
+    }
+    for (const d of documents) {
+      const cur = map.get(d.caseId) || { spent: 0, income: 0, entryCount: 0, docCount: 0 };
+      cur.docCount += 1;
+      map.set(d.caseId, cur);
+    }
+    return map;
+  }, [entries, documents]);
+
+  const saleTypeCounts = useMemo(() => {
+    let auction = 0;
+    let public_sale = 0;
+    let general_sale = 0;
+    for (const c of cases) {
+      const st = getCaseSaleType(c);
+      if (st === 'auction') auction++;
+      else if (st === 'public_sale') public_sale++;
+      else general_sale++;
+    }
+    return { auction, public_sale, general_sale };
+  }, [cases]);
 
   const filteredCases = useMemo(() => {
     const q = caseKeyword.trim().toLowerCase();
@@ -1000,8 +1756,54 @@ export function App() {
     setCaptureOpen(true);
   };
 
-  // Step 2 Gate: Signed into Google -> Must set up first business OR pick which business to log into!
-  if (user && !businessesLoaded) {
+  const fallbackLoader = (
+    <div className="empty-state" style={{ padding: '40px 20px' }}>
+      <p style={{ margin: 0 }}>화면을 불러오는 중입니다...</p>
+    </div>
+  );
+
+  // Step 1 Gate: Not signed in and not in Demo Mode -> Commercial Landing Page!
+  if (!authReady) {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'var(--bg-page)',
+          color: 'var(--text-secondary)',
+          fontSize: 15,
+        }}
+      >
+        낙찰장부를 준비하고 있습니다...
+      </div>
+    );
+  }
+
+  if (!user && !demoMode) {
+    return (
+      <>
+        <LandingView
+          onSignIn={() => handleSignInClick(false)}
+          onStartDemo={startDemoMode}
+          onOpenLegal={(tab) => setLegalModal({ open: true, tab })}
+        />
+        <Suspense fallback={null}>
+          {legalModal.open && (
+            <LegalModal
+              open={legalModal.open}
+              initialTab={legalModal.tab}
+              onClose={() => setLegalModal((prev) => ({ ...prev, open: false }))}
+            />
+          )}
+        </Suspense>
+      </>
+    );
+  }
+
+  // Step 2 Gate: Signed into Google (or Demo Mode) -> Pick business or set up first business
+  if (user && !demoMode && !businessesLoaded) {
     return (
       <div
         style={{
@@ -1019,25 +1821,46 @@ export function App() {
     );
   }
 
-  if (user && businessesLoaded && !activeBusiness) {
+  if ((user || demoMode) && businessesLoaded && !activeBusiness) {
     return (
       <>
+        {demoMode && (
+          <div className="demo-ribbon">
+            <span>
+              <Play size={13} style={{ verticalAlign: -2, marginRight: 5 }} />
+              <strong>가상 데이터 체험 모드</strong> — 복식부기(한빛부동산매매)와 면세 간편장부(김한빛 주택임대)를 비교해 보세요.
+            </span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => handleSignInClick(false)}>
+                Google 로그인으로 시작
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ color: '#E5E5E5' }}
+                onClick={exitDemoMode}
+              >
+                체험 종료
+              </button>
+            </div>
+          </div>
+        )}
         <BusinessSelectorView
-          userEmail={user.email || ''}
-          userName={user.displayName || ''}
+          userEmail={demoMode ? 'demo@auction-ledger.cloud.run (가상 체험)' : user?.email || ''}
+          userName={demoMode ? '김한빛 (체험 사용자)' : user?.displayName || ''}
           businesses={businesses}
           allCases={allCases}
           allEntries={allEntries}
           onSelectBusiness={(bizId) => {
-            setActiveBusinessId(bizId);
-            setActiveTab('cases');
+            persistActiveBusiness(user?.uid, bizId);
             setSelectedCaseId(null);
             setSaleTypeFilter('all');
             setCaseKeyword('');
           }}
           onCreateBusiness={handleCreateBusiness}
           onDeleteBusiness={handleDeleteBusiness}
-          onSignOutGoogle={() => signOutUser()}
+          onSignOutGoogle={() => (demoMode ? exitDemoMode() : signOutUser())}
+          onOpenLegal={(tab) => setLegalModal({ open: true, tab })}
         />
         <ConfirmDriveModal
           details={pendingDriveAction?.details || null}
@@ -1045,6 +1868,21 @@ export function App() {
           onConfirm={executePendingDriveAction}
           onCancel={() => setPendingDriveAction(null)}
         />
+        <ConfirmModal
+          config={pendingConfirm?.config || null}
+          busy={confirmBusy}
+          onConfirm={executePendingConfirm}
+          onCancel={() => setPendingConfirm(null)}
+        />
+        <Suspense fallback={null}>
+          {legalModal.open && (
+            <LegalModal
+              open={legalModal.open}
+              initialTab={legalModal.tab}
+              onClose={() => setLegalModal((prev) => ({ ...prev, open: false }))}
+            />
+          )}
+        </Suspense>
       </>
     );
   }
@@ -1060,14 +1898,24 @@ export function App() {
           ? '세무 장부 원장 (수입 · 지출 직접기장)'
           : activeTab === 'export'
             ? '직접 세무신고 · 복식부기/간편장부 서식'
-            : '사업자 세무 · Google Drive 설정';
+            : '사업자 · 계정 · Drive 설정';
 
   return (
     <div className="app-shell">
       {/* Desktop Sidebar */}
-      <aside className="sidebar" aria-label="주 메뉴">
+      <aside className="sidebar no-print" aria-label="주 메뉴">
         <div className="brand">
-          <div className="brand-mark">낙</div>
+          <img
+            src="/icons/icon-192.png"
+            alt="낙찰장부"
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 10,
+              boxShadow: 'var(--shadow-subtle)',
+              flexShrink: 0,
+            }}
+          />
           <div>
             <div className="brand-title">낙찰장부</div>
             <div className="brand-sub">셀프 세무기장 · 홈택스 직접신고</div>
@@ -1097,7 +1945,7 @@ export function App() {
                 className="btn btn-ghost btn-sm"
                 style={{ minHeight: 26, padding: '2px 8px', fontSize: 12 }}
                 onClick={() => {
-                  setActiveBusinessId(null);
+                  persistActiveBusiness(user?.uid, null);
                   setSelectedCaseId(null);
                 }}
               >
@@ -1164,7 +2012,7 @@ export function App() {
             onClick={() => setActiveTab('settings')}
           >
             <Settings size={18} />
-            <span>사업자 · Drive 설정</span>
+            <span>사업자 · 설정</span>
           </button>
         </nav>
 
@@ -1191,23 +2039,67 @@ export function App() {
                 onClick={() => signOutUser()}
               >
                 <LogOut size={15} />
-                구글 로그아웃
+                Google 로그아웃
               </button>
             </>
           ) : (
-            <GoogleAuthButton
-              onClick={() => handleSignInClick(false)}
-              label="Google 로그인"
-              variant="light"
-              fullWidth
-            />
+            <>
+              <GoogleAuthButton
+                onClick={() => handleSignInClick(false)}
+                label="Google 로그인해 저장"
+                variant="light"
+                fullWidth
+              />
+              {demoMode && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ justifyContent: 'flex-start' }}
+                  onClick={exitDemoMode}
+                >
+                  <LogOut size={15} />
+                  체험 모드 종료
+                </button>
+              )}
+            </>
           )}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ justifyContent: 'flex-start', fontSize: 11.5, color: 'var(--text-muted)' }}
+            onClick={() => setLegalModal({ open: true, tab: 'privacy' })}
+          >
+            <ShieldCheck size={13} />
+            개인정보처리방침 · 약관
+          </button>
         </div>
       </aside>
 
       {/* Main Content */}
       <div className="main-area">
-        <header className="topbar">
+        {demoMode && (
+          <div className="demo-ribbon no-print">
+            <span>
+              <Sparkles size={14} style={{ verticalAlign: -2, marginRight: 6 }} />
+              <strong>가상 데이터 체험 모드</strong> — 모든 수정·기장·엑셀/PDF 다운로드가 즉시 동작합니다.
+            </span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => handleSignInClick(false)}>
+                Google 로그인
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ color: '#E5E5E5' }}
+                onClick={exitDemoMode}
+              >
+                체험 종료
+              </button>
+            </div>
+          </div>
+        )}
+
+        <header className="topbar no-print">
           <div className="topbar-title-group">
             <h1>{pageTitle}</h1>
             <div className="topbar-subtitle">
@@ -1222,20 +2114,17 @@ export function App() {
                 type="button"
                 className="btn btn-neutral btn-sm"
                 onClick={() => {
-                  setActiveBusinessId(null);
+                  persistActiveBusiness(user?.uid, null);
                   setSelectedCaseId(null);
                 }}
               >
                 <ArrowLeftRight size={14} />
-                {activeBusiness.businessName} (전환)
+                <span className="topbar-biz-label">{activeBusiness.businessName}</span>
               </button>
-            )}
-            {!user && authReady && (
-              <GoogleAuthButton onClick={() => handleSignInClick(false)} label="Google 로그인" />
             )}
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
+              className="btn btn-secondary btn-sm desktop-only-btn"
               onClick={() => {
                 setEditingCase(null);
                 setCaseModalOpen(true);
@@ -1246,7 +2135,7 @@ export function App() {
             </button>
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
+              className="btn btn-secondary btn-sm desktop-only-btn"
               style={{ borderColor: '#16A34A', color: '#15803D' }}
               onClick={() => openCaptureModal(undefined, 'income')}
             >
@@ -1259,14 +2148,15 @@ export function App() {
               onClick={() => openCaptureModal(undefined, 'expense')}
             >
               <ArrowUpRight size={15} />
-              지출 기장 · 촬영
+              <span className="desktop-only-text">지출 기장 · 촬영</span>
+              <span className="mobile-only-text">기장</span>
             </button>
           </div>
         </header>
 
         <main className="page-content">
           {authNotice && (
-            <div className="alert alert-warning" role="alert">
+            <div className="alert alert-warning no-print" role="alert">
               <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
               <div style={{ flex: 1 }}>
                 <div>{authNotice.message}</div>
@@ -1283,33 +2173,34 @@ export function App() {
                   </a>
                 )}
               </div>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAuthNotice(null)}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-label="알림 닫기"
+                onClick={() => setAuthNotice(null)}
+              >
                 <X size={15} />
               </button>
             </div>
           )}
 
           {banner && (
-            <div className={`alert alert-${banner.type}`} role="status">
+            <div className={`alert alert-${banner.type} no-print`} role="status">
               <div style={{ flex: 1 }}>{banner.text}</div>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setBanner(null)}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-label="배너 닫기"
+                onClick={() => setBanner(null)}
+              >
                 <X size={15} />
               </button>
             </div>
           )}
 
-          {!user && authReady && (
-            <div className="alert alert-info">
-              <div style={{ flex: 1 }}>
-                <strong>Google 계정으로 로그인하면</strong> 내 사업자별 워크스페이스를 설정하고, 물건별 수입·지출 기장부터{' '}
-                <strong>홈택스 직접 세무신고(간편장부·복식부기)</strong>까지 기장료 없이 직접 관리할 수 있습니다.
-              </div>
-            </div>
-          )}
-
-          {/* Double-Entry Obligation Alert when general taxpayer >= 80M or corporate */}
-          {user && activeTab === 'cases' && !selectedCase && bookkeepingObligation.regime === 'double_entry' && (
-            <div className="alert alert-warning" style={{ alignItems: 'center' }}>
+          {/* Double-Entry Obligation Alert when over threshold or corporate */}
+          {activeTab === 'cases' && !selectedCase && bookkeepingObligation.regime === 'double_entry' && (
+            <div className="alert alert-warning no-print" style={{ alignItems: 'center' }}>
               <Scale size={18} style={{ flexShrink: 0 }} />
               <div style={{ flex: 1 }}>
                 <strong>{bookkeepingObligation.regimeLabel}:</strong> {bookkeepingObligation.reason}
@@ -1325,8 +2216,8 @@ export function App() {
           )}
 
           {/* Alert Banner when unbooked mobile photos are waiting */}
-          {user && activeTab !== 'inbox' && pendingInboxDocs.length > 0 && (
-            <div className="alert alert-warning" style={{ alignItems: 'center' }}>
+          {activeTab !== 'inbox' && pendingInboxDocs.length > 0 && (
+            <div className="alert alert-warning no-print" style={{ alignItems: 'center' }}>
               <Inbox size={18} style={{ flexShrink: 0 }} />
               <div style={{ flex: 1 }}>
                 모바일에서 전송해 둔 <strong>미정리 증빙 사진 {pendingInboxDocs.length}건</strong>이 있습니다. PC에서 한 번에 OCR 인식·세무 기장을 완료하세요.
@@ -1341,149 +2232,157 @@ export function App() {
             </div>
           )}
 
-          {/* Tab 0: Mobile Quick Send & PC Inbox */}
-          {activeTab === 'inbox' && (
-            <InboxView
-              cases={cases}
-              pendingDocs={pendingInboxDocs}
-              onQuickUploadBatch={handleQuickUploadBatch}
-              onProcessInboxDoc={(docItem, dataUrl) => {
-                setEditingLedgerEntry(null);
-                setCaptureInitialFlow('expense');
-                setCaptureInboxItem({ docItem, dataUrl });
-                setCaptureDefaultCaseId(docItem.caseId !== 'inbox' ? docItem.caseId : cases[0]?.id);
-                setCaptureOpen(true);
-              }}
-              onPreviewDocument={handlePreviewDocument}
-              onDeleteDocument={async (d) => {
-                await deleteDocumentAndBlob(d);
-              }}
-            />
-          )}
-
-          {/* Tab 1: Property Selection Main Hub */}
-          {activeTab === 'cases' &&
-            (selectedCase ? (
-              <CaseDetailView
-                auctionCase={selectedCase}
-                documents={documents.filter((d) => d.caseId === selectedCase.id)}
-                entries={entries.filter((e) => e.caseId === selectedCase.id)}
-                onBack={() => setSelectedCaseId(null)}
-                onEditCase={(c) => {
-                  setEditingCase(c);
-                  setCaseModalOpen(true);
+          <Suspense fallback={fallbackLoader}>
+            {/* Tab 0: Mobile Quick Send & PC Inbox */}
+            {activeTab === 'inbox' && (
+              <InboxView
+                cases={cases}
+                pendingDocs={pendingInboxDocs}
+                onLoadBlob={handleLoadBlob}
+                onQuickUploadBatch={handleQuickUploadBatch}
+                onProcessInboxDoc={(docItem, dataUrl) => {
+                  setEditingLedgerEntry(null);
+                  setCaptureInitialFlow('expense');
+                  setCaptureInboxItem({ docItem, dataUrl });
+                  setCaptureDefaultCaseId(docItem.caseId !== 'inbox' ? docItem.caseId : cases[0]?.id);
+                  setCaptureOpen(true);
                 }}
-                onDeleteCase={handleDeleteCase}
-                onToggleChecklist={handleToggleChecklist}
-                onOpenCapture={(cid, flow) => openCaptureModal(cid, flow)}
-                onEditEntry={openEditLedgerEntry}
-                onQuickPostAcquisition={handleQuickPostAcquisition}
                 onPreviewDocument={handlePreviewDocument}
-                onDeleteDocument={(d) => deleteDocumentAndBlob(d)}
-                onDeleteEntry={(id) => deleteLedgerEntry(id)}
+                onDeleteDocument={handleDeleteDocument}
               />
-            ) : (
-              <div>
-                <div className="kpi-grid">
-                  <div className="kpi-card">
-                    <div className="kpi-label">관리 중인 물건</div>
-                    <div className="kpi-value tabular">{cases.length}건</div>
-                    <div className="kpi-sub">
-                      {activeBusiness ? `${activeBusiness.businessName} 소속` : '경매 · 공매 · 일반매매 통합'}
-                    </div>
-                  </div>
-                  <div className="kpi-card">
-                    <div className="kpi-label">누적 수입 (매출 · 수익)</div>
-                    <div className="kpi-value tabular" style={{ color: 'var(--success-text)' }}>
-                      {formatKRW(dashboardTotals.income)}
-                    </div>
-                    <div className="kpi-sub">
-                      {bookkeepingObligation.regime === 'double_entry'
-                        ? '복식부기 의무 대상'
-                        : '간편장부 기준 적용'}
-                    </div>
-                  </div>
-                  <div className="kpi-card">
-                    <div className="kpi-label">누적 취득원가 (고정자산)</div>
-                    <div className="kpi-value tabular">{formatKRW(dashboardTotals.capital)}</div>
-                    <div className="kpi-sub">매입/낙찰가 · 취득세 · 자본적 지출</div>
-                  </div>
-                  <div className="kpi-card">
-                    <div className="kpi-label">누적 당기비용 / 장부</div>
-                    <div className="kpi-value tabular">{formatKRW(dashboardTotals.expense)}</div>
-                    <div className="kpi-sub">
-                      총 {entries.length}건 기장 · 증빙 {documents.length}건
-                    </div>
-                  </div>
-                </div>
+            )}
 
-                {/* Property Selection Filter Bar */}
-                {cases.length > 0 && (
-                  <div className="filter-bar" style={{ marginBottom: 18 }}>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {(
-                        [
-                          { id: 'all', label: `전체 물건 (${cases.length})` },
-                          {
-                            id: 'auction',
-                            label: `법원 경매 (${cases.filter((c) => getCaseSaleType(c) === 'auction').length})`,
-                          },
-                          {
-                            id: 'public_sale',
-                            label: `온비드 공매 (${cases.filter((c) => getCaseSaleType(c) === 'public_sale').length})`,
-                          },
-                          {
-                            id: 'general_sale',
-                            label: `일반 매매 (${cases.filter((c) => getCaseSaleType(c) === 'general_sale').length})`,
-                          },
-                        ] as { id: 'all' | SaleType; label: string }[]
-                      ).map((f) => (
+            {/* Tab 1: Property Selection Main Hub */}
+            {activeTab === 'cases' &&
+              (selectedCase ? (
+                <CaseDetailView
+                  auctionCase={selectedCase}
+                  documents={documents.filter((d) => d.caseId === selectedCase.id)}
+                  entries={entries.filter((e) => e.caseId === selectedCase.id)}
+                  onBack={() => setSelectedCaseId(null)}
+                  onEditCase={(c) => {
+                    setEditingCase(c);
+                    setCaseModalOpen(true);
+                  }}
+                  onDeleteCase={handleDeleteCase}
+                  onToggleChecklist={handleToggleChecklist}
+                  onOpenCapture={(cid, flow) => openCaptureModal(cid, flow)}
+                  onEditEntry={openEditLedgerEntry}
+                  onQuickPostAcquisition={handleQuickPostAcquisition}
+                  onPreviewDocument={handlePreviewDocument}
+                  onDeleteDocument={handleDeleteDocument}
+                  onDeleteEntry={handleDeleteEntry}
+                />
+              ) : (
+                <div>
+                  <div className="kpi-grid">
+                    <div className="kpi-card">
+                      <div className="kpi-label">관리 중인 물건</div>
+                      <div className="kpi-value tabular">{cases.length}건</div>
+                      <div className="kpi-sub">
+                        {activeBusiness ? `${activeBusiness.businessName} 소속` : '경매 · 공매 · 일반매매 통합'}
+                      </div>
+                    </div>
+                    <div className="kpi-card">
+                      <div className="kpi-label">누적 매출 (공급가 · 보증금 제외)</div>
+                      <div className="kpi-value tabular" style={{ color: 'var(--success-text)' }}>
+                        {formatKRW(dashboardTotals.income)}
+                      </div>
+                      <div className="kpi-sub">
+                        {bookkeepingObligation.regime === 'double_entry'
+                          ? '복식부기 적용 대상'
+                          : '간편장부 기준 적용'}
+                      </div>
+                    </div>
+                    <div className="kpi-card">
+                      <div className="kpi-label">누적 취득원가 (자산)</div>
+                      <div className="kpi-value tabular">{formatKRW(dashboardTotals.capital)}</div>
+                      <div className="kpi-sub">매입/낙찰가 · 취득세 · 자본적 지출</div>
+                    </div>
+                    <div className="kpi-card">
+                      <div className="kpi-label">누적 당기비용 / 장부</div>
+                      <div className="kpi-value tabular">{formatKRW(dashboardTotals.expense)}</div>
+                      <div className="kpi-sub">
+                        총 {entries.length}건 기장 · 증빙 {documents.length}건
+                      </div>
+                    </div>
+                  </div>
+
+                  <MonthlyCashflowChart
+                    entries={entries}
+                    isDoubleEntry={bookkeepingObligation.regime === 'double_entry'}
+                  />
+
+                  {/* Property Selection Filter Bar + Mobile New Case CTA */}
+                  {cases.length > 0 && (
+                    <div className="filter-bar" style={{ marginBottom: 18 }}>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {(
+                          [
+                            { id: 'all', label: `전체 (${cases.length})` },
+                            { id: 'auction', label: `법원 경매 (${saleTypeCounts.auction})` },
+                            { id: 'public_sale', label: `온비드 공매 (${saleTypeCounts.public_sale})` },
+                            { id: 'general_sale', label: `일반 매매 (${saleTypeCounts.general_sale})` },
+                          ] as { id: 'all' | SaleType; label: string }[]
+                        ).map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            className={`chip-btn ${saleTypeFilter === f.id ? 'selected' : ''}`}
+                            onClick={() => setSaleTypeFilter(f.id)}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 8, flex: '1 1 220px', maxWidth: 360, marginLeft: 'auto' }}>
+                        <div style={{ position: 'relative', flex: 1 }}>
+                          <Search
+                            size={15}
+                            style={{
+                              position: 'absolute',
+                              left: 10,
+                              top: '50%',
+                              transform: 'translateY(-50%)',
+                              color: 'var(--text-muted)',
+                            }}
+                          />
+                          <input
+                            className="input"
+                            style={{ width: '100%', paddingLeft: 32 }}
+                            placeholder="물건명, 관리번호, 주소 검색"
+                            value={caseKeyword}
+                            onChange={(e) => setCaseKeyword(e.target.value)}
+                          />
+                        </div>
                         <button
-                          key={f.id}
                           type="button"
-                          className={`chip-btn ${saleTypeFilter === f.id ? 'selected' : ''}`}
-                          onClick={() => setSaleTypeFilter(f.id)}
+                          className="btn btn-secondary btn-sm mobile-only-btn"
+                          onClick={() => {
+                            setEditingCase(null);
+                            setCaseModalOpen(true);
+                          }}
                         >
-                          {f.label}
+                          <Plus size={15} />
+                          물건
                         </button>
-                      ))}
+                      </div>
                     </div>
+                  )}
 
-                    <div style={{ position: 'relative', flex: '1 1 200px', maxWidth: 280, marginLeft: 'auto' }}>
-                      <Search
-                        size={15}
-                        style={{
-                          position: 'absolute',
-                          left: 10,
-                          top: '50%',
-                          transform: 'translateY(-50%)',
-                          color: 'var(--text-muted)',
-                        }}
-                      />
-                      <input
-                        className="input"
-                        style={{ width: '100%', paddingLeft: 32 }}
-                        placeholder="물건명, 관리번호, 주소 검색"
-                        value={caseKeyword}
-                        onChange={(e) => setCaseKeyword(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {cases.length === 0 ? (
-                  <div className="empty-state">
-                    <FolderKanban size={38} color="var(--secondary-text)" />
-                    <h3>
-                      {activeBusiness
-                        ? `[${activeBusiness.businessName}] 첫 물건을 등록해 보세요`
-                        : 'Google 로그인 후 사업자별 물건과 세무 장부를 관리해 보세요'}
-                    </h3>
-                    <p>
-                      법원 경매 · 온비드 공매뿐만 아니라 <strong>일반 매매(급매·중개·직거래)</strong> 물건까지 모두 등록해 수입·지출 기장과 홈택스 직접 세무신고를 한 번에 처리할 수 있습니다.
-                    </p>
-                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 6 }}>
-                      {user ? (
+                  {cases.length === 0 ? (
+                    <div className="empty-state">
+                      <FolderKanban size={38} color="var(--secondary-text)" />
+                      <h3>
+                        {activeBusiness
+                          ? `[${activeBusiness.businessName}] 첫 물건을 등록해 보세요`
+                          : 'Google 로그인 후 사업자별 물건과 세무 장부를 관리해 보세요'}
+                      </h3>
+                      <p>
+                        법원 경매 · 온비드 공매뿐만 아니라 <strong>일반 매매(급매·중개·직거래)</strong> 물건까지 모두 등록해 수입·지출 기장과 홈택스 직접 세무신고를 한 번에 처리할 수 있습니다.
+                      </p>
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 6 }}>
                         <button
                           type="button"
                           className="btn btn-primary"
@@ -1495,205 +2394,217 @@ export function App() {
                           <Plus size={16} />
                           첫 물건 등록하기 (경매 · 공매 · 일반매매)
                         </button>
-                      ) : (
-                        <GoogleAuthButton
-                          onClick={() => handleSignInClick(false)}
-                          label="Google 로그인 후 사업자 설정하기"
-                        />
-                      )}
+                        {user && !demoMode && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={seedingDemo}
+                            onClick={handleSeedDemoToRealAccount}
+                          >
+                            <Sparkles size={15} />
+                            {seedingDemo ? '가상 샘플 생성 중...' : '가상 샘플 데이터 1클릭 채우기 (테스트용)'}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ) : filteredCases.length === 0 ? (
-                  <div className="empty-state">
-                    <h3>조건에 맞는 물건이 없습니다</h3>
-                    <p>검색어나 거래 유형 필터를 변경하거나 새 물건을 등록해 보세요.</p>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => {
-                        setSaleTypeFilter('all');
-                        setCaseKeyword('');
-                      }}
-                    >
-                      전체 물건 보기
-                    </button>
-                  </div>
-                ) : (
-                  <div className="case-grid">
-                    {filteredCases.map((c) => {
-                      const caseEntries = entries.filter((e) => e.caseId === c.id);
-                      const caseDocs = documents.filter((d) => d.caseId === c.id);
-                      const spentSum = caseEntries
-                        .filter((e) => e.ledgerSection !== 'income')
-                        .reduce((acc, e) => acc + e.totalAmount, 0);
-                      const incomeSum = caseEntries
-                        .filter((e) => e.ledgerSection === 'income')
-                        .reduce((acc, e) => acc + e.totalAmount, 0);
-                      const doneSteps = c.checklist.filter((i) => i.done).length;
-                      const dDay = calculateBalanceDDay(c.balanceDueDate, c.status);
-                      const bidRatio = calculateBidRatio(c.winningBidAmount, c.metadata.appraisalAmount);
-                      const cSaleType = getCaseSaleType(c);
-                      const isGeneral = cSaleType === 'general_sale';
-                      const AssetIcon =
-                        c.assetType === 'real_estate'
-                          ? Building2
-                          : c.assetType === 'vehicle'
-                            ? Car
-                            : Package;
+                  ) : filteredCases.length === 0 ? (
+                    <div className="empty-state">
+                      <h3>조건에 맞는 물건이 없습니다</h3>
+                      <p>검색어나 거래 유형 필터를 변경하거나 새 물건을 등록해 보세요.</p>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => {
+                          setSaleTypeFilter('all');
+                          setCaseKeyword('');
+                        }}
+                      >
+                        전체 물건 보기
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="case-grid">
+                      {filteredCases.map((c) => {
+                        const stats = caseStatsMap.get(c.id) || {
+                          spent: 0,
+                          income: 0,
+                          entryCount: 0,
+                          docCount: 0,
+                        };
+                        const doneSteps = c.checklist.filter((i) => i.done).length;
+                        const dDay = calculateBalanceDDay(c.balanceDueDate, c.status);
+                        const bidRatio = calculateBidRatio(c.winningBidAmount, c.metadata.appraisalAmount);
+                        const cSaleType = getCaseSaleType(c);
+                        const isGeneral = cSaleType === 'general_sale';
+                        const AssetIcon =
+                          c.assetType === 'real_estate'
+                            ? Building2
+                            : c.assetType === 'vehicle'
+                              ? Car
+                              : Package;
 
-                      return (
-                        <article
-                          key={c.id}
-                          className="case-card"
-                          onClick={() => setSelectedCaseId(c.id)}
-                        >
-                          <div className="case-card-top">
-                            <div>
-                              <div className="case-number">
-                                {c.caseNumber}
-                                {c.courtName ? ` · ${c.courtName}` : ''}
+                        return (
+                          <article
+                            key={c.id}
+                            className="case-card"
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => setSelectedCaseId(c.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setSelectedCaseId(c.id);
+                              }
+                            }}
+                          >
+                            <div className="case-card-top">
+                              <div style={{ minWidth: 0 }}>
+                                <div className="case-number">
+                                  {c.caseNumber}
+                                  {c.courtName ? ` · ${c.courtName}` : ''}
+                                </div>
+                                <h3 className="case-title">{c.title}</h3>
                               </div>
-                              <h3 className="case-title">{c.title}</h3>
+                              <div className="case-icon-box">
+                                <AssetIcon size={20} />
+                              </div>
                             </div>
-                            <div className="case-icon-box">
-                              <AssetIcon size={20} />
-                            </div>
-                          </div>
 
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            <span
-                              className={`tag ${
-                                isGeneral
-                                  ? 'tag-green'
-                                  : cSaleType === 'public_sale'
-                                    ? 'tag-yellow'
-                                    : 'tag-cyan'
-                              }`}
-                            >
-                              {SALE_TYPE_LABELS[cSaleType]}
-                            </span>
-                            <span className="tag tag-blue">{ASSET_TYPE_LABELS[c.assetType]}</span>
-                            <span className="tag tag-green">{CASE_STATUS_LABELS[c.status]}</span>
-                            {dDay && (
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                               <span
                                 className={`tag ${
-                                  dDay.severity === 'urgent'
-                                    ? 'tag-danger'
-                                    : dDay.severity === 'soon'
-                                      ? 'tag-amber'
+                                  isGeneral
+                                    ? 'tag-green'
+                                    : cSaleType === 'public_sale'
+                                      ? 'tag-yellow'
                                       : 'tag-cyan'
                                 }`}
                               >
-                                <CalendarClock size={11} />
-                                {dDay.label}
+                                {SALE_TYPE_LABELS[cSaleType]}
                               </span>
-                            )}
-                            {bidRatio !== null && (
-                              <span className="tag tag-neutral">
-                                {isGeneral ? `시세 대비 ${bidRatio}%` : `낙찰가율 ${bidRatio}%`}
+                              <span className="tag tag-blue">{ASSET_TYPE_LABELS[c.assetType]}</span>
+                              <span className="tag tag-green">{CASE_STATUS_LABELS[c.status]}</span>
+                              {dDay && (
+                                <span
+                                  className={`tag ${
+                                    dDay.severity === 'urgent'
+                                      ? 'tag-danger'
+                                      : dDay.severity === 'soon'
+                                        ? 'tag-amber'
+                                        : 'tag-cyan'
+                                  }`}
+                                >
+                                  <CalendarClock size={11} />
+                                  {dDay.label}
+                                </span>
+                              )}
+                              {bidRatio !== null && (
+                                <span className="tag tag-neutral">
+                                  {isGeneral ? `시세 대비 ${bidRatio}%` : `낙찰가율 ${bidRatio}%`}
+                                </span>
+                              )}
+                              <span className="tag tag-neutral">{TAX_TYPE_LABELS[c.taxType]}</span>
+                            </div>
+
+                            <div className="case-stats case-stats-3">
+                              <div className="case-stat-primary">
+                                <span className="case-stat-label">{isGeneral ? '매매가' : '낙찰가'}</span>
+                                <span className="case-stat-val tabular">{formatKRW(c.winningBidAmount)}</span>
+                              </div>
+                              <div>
+                                <span className="case-stat-label">기장 지출</span>
+                                <span className="case-stat-val tabular">{formatKRW(stats.spent)}</span>
+                              </div>
+                              <div>
+                                <span className="case-stat-label">기장 수입</span>
+                                <span
+                                  className="case-stat-val tabular"
+                                  style={stats.income > 0 ? { color: 'var(--success-text)' } : undefined}
+                                >
+                                  {formatKRW(stats.income)}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                fontSize: 12,
+                                color: 'var(--text-muted)',
+                              }}
+                            >
+                              <span>
+                                증빙 {stats.docCount}건 · 장부 {stats.entryCount}건
                               </span>
-                            )}
-                            <span className="tag tag-neutral">{TAX_TYPE_LABELS[c.taxType]}</span>
-                          </div>
-
-                          <div className="case-stats" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                            <div>
-                              <span className="case-stat-label">{isGeneral ? '매매가' : '낙찰가'}</span>
-                              <span className="case-stat-val tabular">{formatKRW(c.winningBidAmount)}</span>
-                            </div>
-                            <div>
-                              <span className="case-stat-label">기장 지출</span>
-                              <span className="case-stat-val tabular">{formatKRW(spentSum)}</span>
-                            </div>
-                            <div>
-                              <span className="case-stat-label">기장 수입</span>
-                              <span
-                                className="case-stat-val tabular"
-                                style={incomeSum > 0 ? { color: 'var(--success-text)' } : undefined}
-                              >
-                                {formatKRW(incomeSum)}
+                              <span>
+                                진행 {doneSteps}/{c.checklist.length}
                               </span>
                             </div>
-                          </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
 
-                          <div
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              fontSize: 12,
-                              color: 'var(--text-muted)',
-                            }}
-                          >
-                            <span>
-                              증빙 {caseDocs.length}건 · 장부 {caseEntries.length}건
-                            </span>
-                            <span>
-                              진행 {doneSteps}/{c.checklist.length}
-                            </span>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            ))}
+            {/* Tab 2: Simplified / Double-Entry Ledger */}
+            {activeTab === 'ledger' && (
+              <LedgerView
+                entries={entries}
+                cases={cases}
+                documents={documents}
+                profile={activeTaxProfile}
+                onOpenCapture={(flow) => openCaptureModal(undefined, flow)}
+                onEditEntry={openEditLedgerEntry}
+                onToggleVerified={handleToggleVerified}
+                onDeleteEntry={handleDeleteEntry}
+                onPreviewDocument={handlePreviewDocument}
+                onOpenTaxFiling={() => setActiveTab('export')}
+              />
+            )}
 
-          {/* Tab 2: Simplified / Double-Entry Ledger */}
-          {activeTab === 'ledger' && (
-            <LedgerView
-              entries={entries}
-              cases={cases}
-              documents={documents}
-              profile={activeTaxProfile}
-              onOpenCapture={(flow) => openCaptureModal(undefined, flow)}
-              onEditEntry={openEditLedgerEntry}
-              onToggleVerified={(entry) =>
-                updateLedgerEntry(entry.id, { isVerified: !entry.isVerified })
-              }
-              onDeleteEntry={(id) => deleteLedgerEntry(id)}
-              onPreviewDocument={handlePreviewDocument}
-              onOpenTaxFiling={() => setActiveTab('export')}
-            />
-          )}
+            {/* Tab 3: Direct Self-Filing Tax & Package Export */}
+            {activeTab === 'export' && (
+              <TaxExportView
+                entries={entries}
+                cases={cases}
+                batches={batches}
+                profile={activeTaxProfile}
+                busy={exportBusy}
+                onGenerateExport={handleGenerateExport}
+              />
+            )}
 
-          {/* Tab 3: Direct Self-Filing Tax & Package Export */}
-          {activeTab === 'export' && (
-            <TaxExportView
-              entries={entries}
-              cases={cases}
-              batches={batches}
-              profile={activeTaxProfile}
-              busy={exportBusy}
-              onGenerateExport={handleGenerateExport}
-            />
-          )}
-
-          {/* Tab 4: Settings */}
-          {activeTab === 'settings' && (
-            <SettingsView
-              activeBusiness={activeBusiness}
-              businessCount={businesses.length}
-              driveConnected={driveConnected}
-              onSaveBusiness={async (data) => {
-                if (!activeBusiness) return;
-                await updateBusinessEntity(activeBusiness.id, data);
-              }}
-              onSwitchBusiness={() => {
-                setActiveBusinessId(null);
-                setSelectedCaseId(null);
-              }}
-              onCreateDriveFolderForBusiness={handleCreateDriveFolderForActiveBusiness}
-              onConnectDrive={async () => {
-                await handleSignInClick(true);
-              }}
-            />
-          )}
+            {/* Tab 4: Settings + Account/Legal/Data Deletion (Play Store compliant on mobile) */}
+            {activeTab === 'settings' && (
+              <SettingsView
+                activeBusiness={activeBusiness}
+                businessCount={businesses.length}
+                driveConnected={driveConnected}
+                userEmail={demoMode ? 'demo@auction-ledger.cloud.run (가상 체험)' : user?.email || ''}
+                demoMode={demoMode}
+                onSaveBusiness={handleSaveBusinessSettings}
+                onSwitchBusiness={() => {
+                  persistActiveBusiness(user?.uid, null);
+                  setSelectedCaseId(null);
+                }}
+                onCreateDriveFolderForBusiness={handleCreateDriveFolderForActiveBusiness}
+                onConnectDrive={async () => {
+                  await handleSignInClick(true);
+                }}
+                onOpenLegal={(tab) => setLegalModal({ open: true, tab })}
+                onSignOut={() => (demoMode ? exitDemoMode() : signOutUser())}
+                onDeleteAllData={handleDeleteAllUserData}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 
       {/* Mobile Bottom Navigation (5 Tabs — 물건선택 메인 first!) */}
-      <nav className="mobile-nav" aria-label="모바일 하단 메뉴">
+      <nav className="mobile-nav no-print" aria-label="모바일 하단 메뉴">
         <button
           type="button"
           className={`mobile-nav-btn ${activeTab === 'cases' ? 'active' : ''}`}
@@ -1739,18 +2650,12 @@ export function App() {
         </button>
       </nav>
 
-      {/* Floating Quick Capture Button (hidden when already on Inbox quick-send screen) */}
+      {/* Desktop Floating Quick Capture Button (hidden on mobile where bottom nav has 빠른전송) */}
       {activeTab !== 'inbox' && (
         <button
           type="button"
-          className="fab-capture"
-          onClick={() => {
-            if (typeof window !== 'undefined' && window.innerWidth <= 768) {
-              setActiveTab('inbox');
-            } else {
-              openCaptureModal(undefined, 'expense');
-            }
-          }}
+          className="fab-capture no-print"
+          onClick={() => openCaptureModal(undefined, 'expense')}
           aria-label="현장 서류 촬영 및 세무 기장"
         >
           <Camera size={18} />
@@ -1758,39 +2663,60 @@ export function App() {
         </button>
       )}
 
-      {/* Modals */}
-      <CaseModal
-        open={caseModalOpen}
-        editingCase={editingCase}
-        onClose={() => {
-          setCaseModalOpen(false);
-          setEditingCase(null);
-        }}
-        onSubmit={handleSaveCase}
-      />
+      {/* Lazy-Loaded Modals */}
+      <Suspense fallback={null}>
+        {caseModalOpen && (
+          <CaseModal
+            open={caseModalOpen}
+            editingCase={editingCase}
+            onClose={() => {
+              setCaseModalOpen(false);
+              setEditingCase(null);
+            }}
+            onSubmit={handleSaveCase}
+          />
+        )}
 
-      <SmartCaptureModal
-        open={captureOpen}
-        cases={cases}
-        existingEntries={entries}
-        userProfile={activeTaxProfile}
-        defaultCaseId={captureDefaultCaseId}
-        initialFlow={captureInitialFlow}
-        editingEntry={editingLedgerEntry}
-        initialInboxItem={captureInboxItem}
-        onClose={() => {
-          setCaptureOpen(false);
-          setCaptureInboxItem(null);
-          setEditingLedgerEntry(null);
-        }}
-        onSave={handleSaveCapture}
-      />
+        {captureOpen && (
+          <SmartCaptureModal
+            open={captureOpen}
+            cases={cases}
+            existingEntries={entries}
+            userProfile={activeTaxProfile}
+            defaultCaseId={captureDefaultCaseId}
+            initialFlow={captureInitialFlow}
+            editingEntry={editingLedgerEntry}
+            initialInboxItem={captureInboxItem}
+            onClose={() => {
+              setCaptureOpen(false);
+              setCaptureInboxItem(null);
+              setEditingLedgerEntry(null);
+            }}
+            onSave={handleSaveCapture}
+          />
+        )}
+
+        {legalModal.open && (
+          <LegalModal
+            open={legalModal.open}
+            initialTab={legalModal.tab}
+            onClose={() => setLegalModal((prev) => ({ ...prev, open: false }))}
+          />
+        )}
+      </Suspense>
 
       <ConfirmDriveModal
         details={pendingDriveAction?.details || null}
         busy={driveActionBusy}
         onConfirm={executePendingDriveAction}
         onCancel={() => setPendingDriveAction(null)}
+      />
+
+      <ConfirmModal
+        config={pendingConfirm?.config || null}
+        busy={confirmBusy}
+        onConfirm={executePendingConfirm}
+        onCancel={() => setPendingConfirm(null)}
       />
 
       {/* Document Image Preview Modal */}

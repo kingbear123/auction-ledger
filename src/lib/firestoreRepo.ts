@@ -10,9 +10,11 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
+  type DocumentReference,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, formatFirestoreError, handleFirestoreError, OperationType } from './firebase';
 import type {
   AuctionCase,
   AuctionDocument,
@@ -23,9 +25,25 @@ import type {
   UserProfile,
 } from '../types/domain';
 
+type ErrorCallback = (err: Error) => void;
+
+const BATCH_DELETE_CHUNK = 400;
+
+async function commitDeleteRefsInChunks(refs: DocumentReference[]): Promise<void> {
+  for (let i = 0; i < refs.length; i += BATCH_DELETE_CHUNK) {
+    const chunk = refs.slice(i, i + BATCH_DELETE_CHUNK);
+    const batch = writeBatch(db);
+    for (const ref of chunk) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+  }
+}
+
 export function subscribeUserProfile(
   uid: string,
-  onData: (profile: UserProfile | null) => void
+  onData: (profile: UserProfile | null) => void,
+  onError?: ErrorCallback
 ): Unsubscribe {
   const ref = doc(db, 'user_profiles', uid);
   return onSnapshot(
@@ -33,7 +51,10 @@ export function subscribeUserProfile(
     (snap) => {
       onData(snap.exists() ? (snap.data() as UserProfile) : null);
     },
-    (err) => handleFirestoreError(err, OperationType.GET, `user_profiles/${uid}`)
+    (err) => {
+      const formatted = formatFirestoreError(err, OperationType.GET, `user_profiles/${uid}`);
+      onError?.(formatted);
+    }
   );
 }
 
@@ -56,7 +77,8 @@ export async function saveUserProfile(uid: string, profile: Omit<UserProfile, 'o
 
 export function subscribeBusinesses(
   uid: string,
-  onData: (businesses: BusinessEntity[]) => void
+  onData: (businesses: BusinessEntity[]) => void,
+  onError?: ErrorCallback
 ): Unsubscribe {
   const q = query(collection(db, 'business_entities'), where('ownerId', '==', uid));
   return onSnapshot(
@@ -67,7 +89,10 @@ export function subscribeBusinesses(
         .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'business_entities')
+    (err) => {
+      const formatted = formatFirestoreError(err, OperationType.LIST, 'business_entities');
+      onError?.(formatted);
+    }
   );
 }
 
@@ -121,7 +146,8 @@ export async function deleteBusinessEntity(businessId: string): Promise<void> {
 
 export function subscribeAuctionCases(
   uid: string,
-  onData: (cases: AuctionCase[]) => void
+  onData: (cases: AuctionCase[]) => void,
+  onError?: ErrorCallback
 ): Unsubscribe {
   const q = query(collection(db, 'auction_cases'), where('ownerId', '==', uid));
   return onSnapshot(
@@ -132,7 +158,10 @@ export function subscribeAuctionCases(
         .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'auction_cases')
+    (err) => {
+      const formatted = formatFirestoreError(err, OperationType.LIST, 'auction_cases');
+      onError?.(formatted);
+    }
   );
 }
 
@@ -176,9 +205,60 @@ export async function deleteAuctionCase(caseId: string): Promise<void> {
   }
 }
 
+/** 물건 삭제 시 연결된 장부·증빙·이미지 블롭까지 원자적으로 일괄 삭제하여 고아 레코드 방지 */
+export async function deleteAuctionCaseCascade(uid: string, caseId: string): Promise<void> {
+  try {
+    const [entriesSnap, docsSnap, blobsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'ledger_entries'), where('ownerId', '==', uid), where('caseId', '==', caseId))),
+      getDocs(query(collection(db, 'documents'), where('ownerId', '==', uid), where('caseId', '==', caseId))),
+      getDocs(query(collection(db, 'document_blobs'), where('ownerId', '==', uid), where('caseId', '==', caseId))),
+    ]);
+
+    const refs: DocumentReference[] = [
+      ...entriesSnap.docs.map((d) => d.ref),
+      ...docsSnap.docs.map((d) => d.ref),
+      ...blobsSnap.docs.map((d) => d.ref),
+      doc(db, 'auction_cases', caseId),
+    ];
+    await commitDeleteRefsInChunks(refs);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `auction_cases/${caseId}`);
+  }
+}
+
+/** Play Store 사용자 데이터 삭제 정책 준수: 계정 내 모든 Firestore 데이터 완전 삭제 */
+export async function deleteAllUserData(uid: string): Promise<number> {
+  try {
+    const collectionNames = [
+      'ledger_entries',
+      'documents',
+      'document_blobs',
+      'auction_cases',
+      'export_batches',
+      'business_entities',
+    ] as const;
+
+    const snaps = await Promise.all(
+      collectionNames.map((name) => getDocs(query(collection(db, name), where('ownerId', '==', uid))))
+    );
+
+    const refs: DocumentReference[] = [];
+    for (const snap of snaps) {
+      for (const d of snap.docs) refs.push(d.ref);
+    }
+    refs.push(doc(db, 'user_profiles', uid));
+
+    await commitDeleteRefsInChunks(refs);
+    return refs.length;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `user_data/${uid}`);
+  }
+}
+
 export function subscribeDocuments(
   uid: string,
-  onData: (docs: AuctionDocument[]) => void
+  onData: (docs: AuctionDocument[]) => void,
+  onError?: ErrorCallback
 ): Unsubscribe {
   const q = query(collection(db, 'documents'), where('ownerId', '==', uid));
   return onSnapshot(
@@ -189,7 +269,10 @@ export function subscribeDocuments(
         .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'documents')
+    (err) => {
+      const formatted = formatFirestoreError(err, OperationType.LIST, 'documents');
+      onError?.(formatted);
+    }
   );
 }
 
@@ -202,13 +285,14 @@ export async function createDocumentWithBlob(params: {
 }): Promise<{ documentId: string; blobId?: string }> {
   const now = new Date().toISOString();
   try {
+    const batch = writeBatch(db);
     const docRef = doc(collection(db, 'documents'));
     let blobId: string | undefined;
 
     if (params.imageDataUrl && params.imageMimeType && params.imageByteSize) {
       const blobRef = doc(collection(db, 'document_blobs'));
       blobId = blobRef.id;
-      await setDoc(blobRef, {
+      batch.set(blobRef, {
         ownerId: params.uid,
         documentId: docRef.id,
         caseId: params.docData.caseId,
@@ -226,7 +310,8 @@ export async function createDocumentWithBlob(params: {
     };
     if (blobId) payload.blobId = blobId;
 
-    await setDoc(docRef, payload);
+    batch.set(docRef, payload);
+    await batch.commit();
     return { documentId: docRef.id, blobId };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, 'documents');
@@ -243,19 +328,28 @@ export async function fetchDocumentBlob(blobId: string): Promise<DocumentBlob | 
   }
 }
 
-export async function fetchAllUserBlobsByDocId(uid: string): Promise<Record<string, DocumentBlob>> {
-  try {
-    const q = query(collection(db, 'document_blobs'), where('ownerId', '==', uid));
-    const snap = await getDocs(q);
-    const map: Record<string, DocumentBlob> = {};
-    for (const d of snap.docs) {
-      const data = { id: d.id, ...(d.data() as Omit<DocumentBlob, 'id'>) };
-      map[data.documentId] = data;
+/** PDF/ZIP 내보내기 시 필요한 증빙 이미지 블롭만 선택적으로 병렬 조회 (전체 컬렉션 OOM 방지) */
+export async function fetchBlobsByIds(blobIds: string[]): Promise<Record<string, DocumentBlob>> {
+  const uniqueIds = Array.from(new Set(blobIds.filter(Boolean)));
+  const map: Record<string, DocumentBlob> = {};
+  const CONCURRENCY = 6;
+
+  for (let i = 0; i < uniqueIds.length; i += CONCURRENCY) {
+    const slice = uniqueIds.slice(i, i + CONCURRENCY);
+    const results = await Promise.all(
+      slice.map(async (id) => {
+        try {
+          return await fetchDocumentBlob(id);
+        } catch {
+          return null;
+        }
+      })
+    );
+    for (const blob of results) {
+      if (blob) map[blob.documentId] = blob;
     }
-    return map;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'document_blobs');
   }
+  return map;
 }
 
 export async function updateDocument(
@@ -275,10 +369,12 @@ export async function updateDocument(
 
 export async function deleteDocumentAndBlob(docItem: AuctionDocument): Promise<void> {
   try {
+    const batch = writeBatch(db);
     if (docItem.blobId) {
-      await deleteDoc(doc(db, 'document_blobs', docItem.blobId));
+      batch.delete(doc(db, 'document_blobs', docItem.blobId));
     }
-    await deleteDoc(doc(db, 'documents', docItem.id));
+    batch.delete(doc(db, 'documents', docItem.id));
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `documents/${docItem.id}`);
   }
@@ -286,7 +382,8 @@ export async function deleteDocumentAndBlob(docItem: AuctionDocument): Promise<v
 
 export function subscribeLedgerEntries(
   uid: string,
-  onData: (entries: LedgerEntry[]) => void
+  onData: (entries: LedgerEntry[]) => void,
+  onError?: ErrorCallback
 ): Unsubscribe {
   const q = query(collection(db, 'ledger_entries'), where('ownerId', '==', uid));
   return onSnapshot(
@@ -301,7 +398,10 @@ export function subscribeLedgerEntries(
         });
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'ledger_entries')
+    (err) => {
+      const formatted = formatFirestoreError(err, OperationType.LIST, 'ledger_entries');
+      onError?.(formatted);
+    }
   );
 }
 
@@ -355,7 +455,8 @@ export async function deleteLedgerEntry(entryId: string): Promise<void> {
 
 export function subscribeExportBatches(
   uid: string,
-  onData: (batches: ExportBatch[]) => void
+  onData: (batches: ExportBatch[]) => void,
+  onError?: ErrorCallback
 ): Unsubscribe {
   const q = query(collection(db, 'export_batches'), where('ownerId', '==', uid));
   return onSnapshot(
@@ -366,7 +467,10 @@ export function subscribeExportBatches(
         .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       onData(items);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'export_batches')
+    (err) => {
+      const formatted = formatFirestoreError(err, OperationType.LIST, 'export_batches');
+      onError?.(formatted);
+    }
   );
 }
 

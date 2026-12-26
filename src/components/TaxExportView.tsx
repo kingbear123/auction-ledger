@@ -19,7 +19,6 @@ import {
   buildDoubleEntryPackage,
   buildSelfFilingSummary,
   BUSINESS_TYPE_LABELS,
-  DOUBLE_ENTRY_GENERAL_SALES_THRESHOLD,
   evaluateBookkeepingObligation,
   formatKRW,
   type BookkeepingModeChoice,
@@ -38,6 +37,7 @@ interface TaxExportViewProps {
     mode: 'excel' | 'pdf' | 'zip' | 'drive';
     bookkeepingMode: BookkeepingModeChoice;
     filteredEntries: LedgerEntry[];
+    allEntries: LedgerEntry[];
   }) => Promise<void>;
 }
 
@@ -57,6 +57,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
   const [periodEnd, setPeriodEnd] = useState(`${year}-12-31`);
   const [caseIdFilter, setCaseIdFilter] = useState('all');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
   const filteredEntries = useMemo(() => {
     return entries.filter((e) => {
@@ -68,21 +69,33 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
   }, [entries, caseIdFilter, periodStart, periodEnd]);
 
   const selfSummary = useMemo(
-    () => buildSelfFilingSummary(filteredEntries, cases),
-    [filteredEntries, cases]
+    () => buildSelfFilingSummary(filteredEntries, cases, entries, profile),
+    [filteredEntries, cases, entries, profile]
   );
 
   const obligation = useMemo(
-    () => evaluateBookkeepingObligation(profile, selfSummary.totalIncome, bookkeepingMode),
-    [profile, selfSummary.totalIncome, bookkeepingMode]
+    () => evaluateBookkeepingObligation(profile, selfSummary.obligationSalesAmount, bookkeepingMode, cases),
+    [profile, selfSummary.obligationSalesAmount, bookkeepingMode, cases]
   );
 
   const isDoubleEntry = obligation.regime === 'double_entry';
+  const isVatTaxpayer = profile?.businessType === 'general' || profile?.businessType === 'corporate';
+  const isIndividual = profile?.businessType === 'individual';
 
   const doubleEntry = useMemo(
-    () => buildDoubleEntryPackage(filteredEntries, cases),
-    [filteredEntries, cases]
+    () => buildDoubleEntryPackage(filteredEntries, cases, entries),
+    [filteredEntries, cases, entries]
   );
+
+  const tbBalanceSums = useMemo(() => {
+    let debitBal = 0;
+    let creditBal = 0;
+    for (const row of doubleEntry.trialBalance) {
+      debitBal += row.debitBalance;
+      creditBal += row.creditBalance;
+    }
+    return { debitBal, creditBal };
+  }, [doubleEntry.trialBalance]);
 
   const diagnostics = useMemo(() => {
     const missingImage = filteredEntries.filter((e) => !e.documentId).length;
@@ -98,11 +111,18 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
     };
   }, [filteredEntries, selfSummary]);
 
-  const copyAmount = (key: string, amount: number) => {
+  const copyAmount = async (key: string, amount: number) => {
     const plain = String(Math.round(amount));
-    navigator.clipboard?.writeText(plain).catch(() => {});
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1500);
+    try {
+      if (!navigator.clipboard) throw new Error('Clipboard API unavailable');
+      await navigator.clipboard.writeText(plain);
+      setCopyError(null);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1500);
+    } catch {
+      setCopyError('브라우저 클립보드 복사에 실패했습니다. 금액을 직접 선택해 복사해 주세요.');
+      setTimeout(() => setCopyError(null), 3000);
+    }
   };
 
   const setQuarterPreset = (q: 1 | 2 | 3 | 4 | 'h1' | 'h2' | 'all') => {
@@ -130,23 +150,43 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
     }
   };
 
+  const thresholdDenom = obligation.thresholdAmount > 0 ? obligation.thresholdAmount : 80_000_000;
   const thresholdRatio = Math.min(
     100,
-    Math.round((selfSummary.totalIncome / DOUBLE_ENTRY_GENERAL_SALES_THRESHOLD) * 100)
+    Math.round((selfSummary.obligationSalesAmount / thresholdDenom) * 100)
   );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      {/* Print-only document header */}
+      <div className="print-header">
+        <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>
+          낙찰장부 — {isDoubleEntry ? '복식부기 표준 세무신고 서식' : '간편장부 세무신고 서식'}
+        </h2>
+        <div style={{ fontSize: 12.5, color: '#334155' }}>
+          사업자: {profile?.businessName || '미입력'} ({profile?.bizRegNo || '사업자번호 미입력'}) · 유형:{' '}
+          {profile ? BUSINESS_TYPE_LABELS[profile.businessType] : '미설정'} · 조회기간: {periodStart} ~ {periodEnd}
+        </div>
+      </div>
+
+      {copyError && (
+        <div className="alert alert-warning no-print" role="status">
+          <AlertTriangle size={16} />
+          <span>{copyError}</span>
+        </div>
+      )}
+
       {/* Shared Period & Obligation Filter Header */}
       <div className="card">
         <div className="card-header" style={{ flexWrap: 'wrap', gap: 12 }}>
           <div>
             <h2 className="card-title">세무신고 · 직접 기장 (홈택스 셀프신고 & 세무사 전달)</h2>
             <p className="card-subtitle">
-              일반과세자 매출 8,000만 원 이상 · 법인사업자는 자동으로 <strong>복식부기 표준 서식</strong>으로 전환되며, 홈택스 직접 신고와 세무사 전달 패키지를 모두 지원합니다.
+              일반과세자 매출 8,000만 원 이상 · 법인사업자 · 업종별 법정 기준 초과 시 자동으로{' '}
+              <strong>복식부기 표준 서식 (매출원가·선수금 대체 포함)</strong>으로 전환됩니다.
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
               className={`chip-btn ${viewMode === 'self_filing' ? 'selected' : ''}`}
@@ -172,14 +212,14 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
           style={{ marginBottom: 16, flexDirection: 'column', alignItems: 'stretch', gap: 10 }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <Scale size={18} style={{ flexShrink: 0 }} />
               <strong>기장의무 판정: {obligation.regimeLabel}</strong>
               <span className="tag tag-neutral">
                 {profile ? BUSINESS_TYPE_LABELS[profile.businessType] : '과세유형 미설정'}
               </span>
             </div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div className="no-print" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {(
                 [
                   { id: 'auto', label: '자동 판정' },
@@ -202,12 +242,14 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
 
           <div style={{ fontSize: 13 }}>{obligation.reason}</div>
 
-          {profile?.businessType === 'general' && (
+          {!obligation.isCorporate && !isIndividual && obligation.thresholdAmount > 0 && (
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
-                <span>일반과세자 복식부기 기준 (연 매출 8,000만 원) 대비</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4, flexWrap: 'wrap', gap: 6 }}>
+                <span>
+                  복식부기 기준 ({formatKRW(obligation.thresholdAmount)} · 공급가액, 보증금/미완료 선수금 제외)
+                </span>
                 <strong className="tabular">
-                  {formatKRW(selfSummary.totalIncome)} / 80,000,000원 ({thresholdRatio}%)
+                  {formatKRW(selfSummary.obligationSalesAmount)} / {formatKRW(obligation.thresholdAmount)} ({thresholdRatio}%)
                 </strong>
               </div>
               <div className="progress-track">
@@ -215,7 +257,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                   className="progress-fill"
                   style={{
                     width: `${thresholdRatio}%`,
-                    background: isDoubleEntry ? '#F59E0B' : 'var(--accent-primary)',
+                    background: isDoubleEntry ? '#D97706' : '#0891B2',
                   }}
                 />
               </div>
@@ -232,7 +274,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
         </div>
 
         {/* Period Presets */}
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+        <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
           <button
             type="button"
             className={`chip-btn ${periodStart === `${year}-01-01` && periodEnd === `${year}-12-31` ? 'selected' : ''}`}
@@ -284,7 +326,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
           </button>
         </div>
 
-        <div className="form-grid" style={{ marginBottom: 16 }}>
+        <div className="form-grid no-print" style={{ marginBottom: 16 }}>
           <div className="form-field">
             <label className="form-label" htmlFor="exp-start">
               신고 조회 시작일
@@ -332,23 +374,32 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
         {/* Summary KPI Strip */}
         <div className="kpi-grid" style={{ marginBottom: 4 }}>
           <div className="kpi-card">
-            <div className="kpi-label">총 수입 (매출 · 수익)</div>
+            <div className="kpi-label">총수입금액 (공급가 · 매출)</div>
             <div className="kpi-value tabular" style={{ color: 'var(--success-text)' }}>
-              {formatKRW(selfSummary.totalIncome)}
+              {formatKRW(selfSummary.totalIncomeSupply)}
             </div>
-            <div className="kpi-sub">공급가 {formatKRW(selfSummary.totalIncomeSupply)}</div>
+            <div className="kpi-sub">
+              부가세 포함 {formatKRW(selfSummary.totalIncome)}
+              {selfSummary.totalLiabilityDeposits > 0 && ` · 보증금(부채) ${formatKRW(selfSummary.totalLiabilityDeposits)} 제외`}
+            </div>
           </div>
           <div className="kpi-card">
-            <div className="kpi-label">당기 필요경비 (비용)</div>
-            <div className="kpi-value tabular">{formatKRW(selfSummary.totalExpense)}</div>
-            <div className="kpi-sub">고정자산 취득 {formatKRW(selfSummary.totalFixedAsset)}</div>
+            <div className="kpi-label">매출원가 + 당기 필요경비</div>
+            <div className="kpi-value tabular">
+              {formatKRW(selfSummary.soldPropertyCogs + selfSummary.totalExpenseTaxBook)}
+            </div>
+            <div className="kpi-sub">
+              매도원가 {formatKRW(selfSummary.soldPropertyCogs)} · 경비 {formatKRW(selfSummary.totalExpenseTaxBook)}
+            </div>
           </div>
           <div className="kpi-card">
-            <div className="kpi-label">{isDoubleEntry ? '당기순이익 (복식부기)' : '간편장부 차감소득'}</div>
+            <div className="kpi-label">{isDoubleEntry ? '당기순이익 (복식부기)' : '세무상 차감소득금액'}</div>
             <div className="kpi-value tabular" style={{ color: 'var(--secondary-text)' }}>
               {formatKRW(isDoubleEntry ? doubleEntry.incomeStatement.netIncome : selfSummary.operatingNetIncome)}
             </div>
-            <div className="kpi-sub">{isDoubleEntry ? '표준손익계산서 기준' : '총수입 - 당기비용'}</div>
+            <div className="kpi-sub">
+              {isDoubleEntry ? '표준손익계산서 (매출원가 반영)' : '총수입 - 매출원가 - 당기경비'}
+            </div>
           </div>
           <div className="kpi-card">
             <div className="kpi-label">예상 납부(환급) 부가세</div>
@@ -377,7 +428,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                 금액 옆 [복사] 버튼으로 숫자를 복사해 홈택스 신고 화면에 바로 붙여넣고, 엑셀 서식으로 보관하세요.
               </p>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
@@ -390,6 +441,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                     mode: 'excel',
                     bookkeepingMode,
                     filteredEntries,
+                    allEntries: entries,
                   })
                 }
               >
@@ -407,7 +459,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
             </div>
           </div>
 
-          <div className="tabs" role="tablist" style={{ marginBottom: 16 }}>
+          <div className="tabs no-print" role="tablist" style={{ marginBottom: 16 }}>
             <button
               type="button"
               role="tab"
@@ -442,7 +494,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
               className={`tab-btn ${selfSubTab === 'capital_gains' ? 'active' : ''}`}
               onClick={() => setSelfSubTab('capital_gains')}
             >
-              양도소득세 물건별 명세
+              물건별 매매·양도차익 명세
             </button>
           </div>
 
@@ -461,7 +513,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                       <div className="alert alert-warning" style={{ marginBottom: 0 }}>
                         <Scale size={17} style={{ flexShrink: 0, marginTop: 2 }} />
                         <div>
-                          <strong>복식부기 표준손익계산서 (홈택스 입력 기준)</strong> — 일반과세자 8,000만 원 이상 또는 법인사업자 서식입니다. 아래 계정과목별 금액을 홈택스 <em>표준손익계산서</em>에 입력하고, [복식부기 분개장·재무상태표·시산표] 탭을 함께 확인하세요.
+                          <strong>복식부기 표준손익계산서 (홈택스 입력 기준)</strong> — 매도 완료 물건의 계약금 선수금 대체와 누적 취득원가·자본적지출(451 매출원가)이 자동 반영되었습니다. 아래 계정과목별 금액을 홈택스 <em>표준손익계산서</em>에 입력하고, [복식부기 분개장·재무상태표·시산표] 탭을 함께 확인하세요.
                         </div>
                       </div>
                       <div className="table-wrap">
@@ -472,7 +524,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               <th>계정코드</th>
                               <th>표준 계정과목</th>
                               <th className="num-col">금액 (원)</th>
-                              <th>홈택스 복사</th>
+                              <th className="no-print">홈택스 복사</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -483,7 +535,9 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                                     className={`tag ${
                                       l.section === '매출액' || l.section === '영업외수익'
                                         ? 'tag-green'
-                                        : 'tag-neutral'
+                                        : l.section === '매출원가'
+                                          ? 'tag-amber'
+                                          : 'tag-neutral'
                                     }`}
                                   >
                                     {l.section}
@@ -492,7 +546,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                                 <td className="tabular">{l.accountCode}</td>
                                 <td><strong>{l.accountName}</strong></td>
                                 <td className="num-col tabular">{formatKRW(l.amount)}</td>
-                                <td>
+                                <td className="no-print">
                                   <button
                                     type="button"
                                     className="btn btn-ghost btn-sm"
@@ -507,7 +561,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                             <tr style={{ background: 'var(--bg-subtle)' }}>
                               <td colSpan={3}><strong>① 매출액 합계</strong></td>
                               <td className="num-col tabular"><strong>{formatKRW(doubleEntry.incomeStatement.totalRevenue)}</strong></td>
-                              <td>
+                              <td className="no-print">
                                 <button
                                   type="button"
                                   className="btn btn-ghost btn-sm"
@@ -518,9 +572,35 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               </td>
                             </tr>
                             <tr>
-                              <td colSpan={3}><strong>② 판매비와관리비 합계</strong></td>
+                              <td colSpan={3}><strong>② 매출원가 합계 (매도물건 취득원가·자본적지출)</strong></td>
+                              <td className="num-col tabular"><strong>{formatKRW(doubleEntry.incomeStatement.totalCogs)}</strong></td>
+                              <td className="no-print">
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => copyAmount('is_cogs', doubleEntry.incomeStatement.totalCogs)}
+                                >
+                                  {copiedKey === 'is_cogs' ? <Check size={14} /> : <Copy size={14} />} 복사
+                                </button>
+                              </td>
+                            </tr>
+                            <tr style={{ background: 'var(--bg-subtle)' }}>
+                              <td colSpan={3}><strong>③ 매출총이익 (① - ②)</strong></td>
+                              <td className="num-col tabular"><strong>{formatKRW(doubleEntry.incomeStatement.grossProfit)}</strong></td>
+                              <td className="no-print">
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => copyAmount('is_gp', doubleEntry.incomeStatement.grossProfit)}
+                                >
+                                  {copiedKey === 'is_gp' ? <Check size={14} /> : <Copy size={14} />} 복사
+                                </button>
+                              </td>
+                            </tr>
+                            <tr>
+                              <td colSpan={3}><strong>④ 판매비와관리비 합계</strong></td>
                               <td className="num-col tabular"><strong>{formatKRW(doubleEntry.incomeStatement.totalOperatingExpense)}</strong></td>
-                              <td>
+                              <td className="no-print">
                                 <button
                                   type="button"
                                   className="btn btn-ghost btn-sm"
@@ -531,9 +611,9 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               </td>
                             </tr>
                             <tr>
-                              <td colSpan={3}><strong>③ 영업이익 (① - ②)</strong></td>
+                              <td colSpan={3}><strong>⑤ 영업이익 (③ - ④)</strong></td>
                               <td className="num-col tabular"><strong>{formatKRW(doubleEntry.incomeStatement.operatingProfit)}</strong></td>
-                              <td>
+                              <td className="no-print">
                                 <button
                                   type="button"
                                   className="btn btn-ghost btn-sm"
@@ -544,21 +624,21 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               </td>
                             </tr>
                             <tr>
-                              <td colSpan={3}><strong>④ 영업외수익 / ⑤ 영업외비용 (이자비용 등)</strong></td>
+                              <td colSpan={3}><strong>⑥ 영업외수익 / ⑦ 영업외비용 (이자비용 등)</strong></td>
                               <td className="num-col tabular">
                                 +{formatKRW(doubleEntry.incomeStatement.totalNonOperatingIncome)} / -
                                 {formatKRW(doubleEntry.incomeStatement.totalNonOperatingExpense)}
                               </td>
-                              <td>-</td>
+                              <td className="no-print">-</td>
                             </tr>
-                            <tr style={{ background: 'var(--primary-soft)' }}>
-                              <td colSpan={3}><strong>⑥ 당기순이익 (과세표준 산출 기초)</strong></td>
+                            <tr style={{ background: 'var(--secondary-soft)' }}>
+                              <td colSpan={3}><strong>⑧ 당기순이익 (과세표준 산출 기초)</strong></td>
                               <td className="num-col tabular">
-                                <strong style={{ color: 'var(--accent-primary)', fontSize: 15 }}>
+                                <strong style={{ color: 'var(--text-primary)', fontSize: 15 }}>
                                   {formatKRW(doubleEntry.incomeStatement.netIncome)}
                                 </strong>
                               </td>
-                              <td>
+                              <td className="no-print">
                                 <button
                                   type="button"
                                   className="btn btn-secondary btn-sm"
@@ -576,7 +656,11 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                     <>
                       <div className="alert alert-info" style={{ marginBottom: 0 }}>
                         <div>
-                          <strong>국세청 간편장부 소득금액계산서 (홈택스 종합소득세 직접 신고용)</strong> — 홈택스 <em>신고/납부 → 종합소득세 → 일반신고서 → 간편장부 소득금액계산서</em> 화면에 아래 수입금액과 필요경비 합계를 입력합니다.
+                          <strong>국세청 간편장부 소득금액계산서 (홈택스 종합소득세 직접 신고용)</strong> —{' '}
+                          {isVatTaxpayer
+                            ? '일반/법인 과세사업자는 수입은 부가세 제외 공급가액, 경비는 공제받는 매입부가세를 제외한 순비용으로 기장합니다.'
+                            : '면세·간이·비사업자는 부가세 포함 실제 지급·수령액 기준으로 기장합니다.'}{' '}
+                          임대보증금 및 미완료 선수금은 부채이므로 총수입금액에서 자동 제외됩니다.
                         </div>
                       </div>
                       <div className="table-wrap">
@@ -588,8 +672,8 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               <th className="num-col">건수</th>
                               <th className="num-col">공급가액</th>
                               <th className="num-col">부가세</th>
-                              <th className="num-col">합계금액</th>
-                              <th>복사</th>
+                              <th className="num-col">세무장부 기입액</th>
+                              <th className="no-print">복사</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -600,18 +684,37 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                                 <td className="num-col">{b.count}건</td>
                                 <td className="num-col tabular">{formatKRW(b.supplyAmount)}</td>
                                 <td className="num-col tabular">{formatKRW(b.vatAmount)}</td>
-                                <td className="num-col tabular"><strong style={{ color: 'var(--success-text)' }}>{formatKRW(b.totalAmount)}</strong></td>
-                                <td>
+                                <td className="num-col tabular"><strong style={{ color: 'var(--success-text)' }}>{formatKRW(b.taxBookAmount)}</strong></td>
+                                <td className="no-print">
                                   <button
                                     type="button"
                                     className="btn btn-ghost btn-sm"
-                                    onClick={() => copyAmount(`inc_${b.accountName}`, b.totalAmount)}
+                                    onClick={() => copyAmount(`inc_${b.accountName}`, b.taxBookAmount)}
                                   >
                                     {copiedKey === `inc_${b.accountName}` ? <Check size={14} /> : <Copy size={14} />} 복사
                                   </button>
                                 </td>
                               </tr>
                             ))}
+                            {selfSummary.soldPropertyCogs > 0 && (
+                              <tr>
+                                <td><span className="tag tag-amber">매출원가</span></td>
+                                <td><strong>매도완료 물건 취득원가·자본적지출 (누적)</strong></td>
+                                <td className="num-col">-</td>
+                                <td className="num-col tabular">-</td>
+                                <td className="num-col tabular">-</td>
+                                <td className="num-col tabular"><strong>{formatKRW(selfSummary.soldPropertyCogs)}</strong></td>
+                                <td className="no-print">
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    onClick={() => copyAmount('simp_cogs', selfSummary.soldPropertyCogs)}
+                                  >
+                                    {copiedKey === 'simp_cogs' ? <Check size={14} /> : <Copy size={14} />} 복사
+                                  </button>
+                                </td>
+                              </tr>
+                            )}
                             {selfSummary.expenseBuckets.map((b) => (
                               <tr key={`exp_${b.accountName}`}>
                                 <td><span className="tag tag-neutral">당기 필요경비</span></td>
@@ -619,12 +722,12 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                                 <td className="num-col">{b.count}건</td>
                                 <td className="num-col tabular">{formatKRW(b.supplyAmount)}</td>
                                 <td className="num-col tabular">{formatKRW(b.vatAmount)}</td>
-                                <td className="num-col tabular"><strong>{formatKRW(b.totalAmount)}</strong></td>
-                                <td>
+                                <td className="num-col tabular"><strong>{formatKRW(b.taxBookAmount)}</strong></td>
+                                <td className="no-print">
                                   <button
                                     type="button"
                                     className="btn btn-ghost btn-sm"
-                                    onClick={() => copyAmount(`exp_${b.accountName}`, b.totalAmount)}
+                                    onClick={() => copyAmount(`exp_${b.accountName}`, b.taxBookAmount)}
                                   >
                                     {copiedKey === `exp_${b.accountName}` ? <Check size={14} /> : <Copy size={14} />} 복사
                                   </button>
@@ -638,26 +741,26 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                                 <td className="num-col">{b.count}건</td>
                                 <td className="num-col tabular">{formatKRW(b.supplyAmount)}</td>
                                 <td className="num-col tabular">{formatKRW(b.vatAmount)}</td>
-                                <td className="num-col tabular"><strong style={{ color: 'var(--secondary-text)' }}>{formatKRW(b.totalAmount)}</strong></td>
-                                <td>
+                                <td className="num-col tabular"><strong style={{ color: 'var(--secondary-text)' }}>{formatKRW(b.taxBookAmount)}</strong></td>
+                                <td className="no-print">
                                   <button
                                     type="button"
                                     className="btn btn-ghost btn-sm"
-                                    onClick={() => copyAmount(`ast_${b.accountName}`, b.totalAmount)}
+                                    onClick={() => copyAmount(`ast_${b.accountName}`, b.taxBookAmount)}
                                   >
                                     {copiedKey === `ast_${b.accountName}` ? <Check size={14} /> : <Copy size={14} />} 복사
                                   </button>
                                 </td>
                               </tr>
                             ))}
-                            <tr style={{ background: 'var(--primary-soft)' }}>
-                              <td colSpan={5}><strong>간편장부 당기 차감소득금액 (총수입 - 당기 필요경비)</strong></td>
+                            <tr style={{ background: 'var(--secondary-soft)' }}>
+                              <td colSpan={5}><strong>간편장부 당기 차감소득금액 (총수입 - 매출원가 - 당기 필요경비)</strong></td>
                               <td className="num-col tabular">
-                                <strong style={{ color: 'var(--accent-primary)', fontSize: 15 }}>
+                                <strong style={{ color: 'var(--text-primary)', fontSize: 15 }}>
                                   {formatKRW(selfSummary.operatingNetIncome)}
                                 </strong>
                               </td>
-                              <td>
+                              <td className="no-print">
                                 <button
                                   type="button"
                                   className="btn btn-secondary btn-sm"
@@ -677,7 +780,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
 
               {/* Subtab 2: Double-Entry Journal + Balance Sheet + Trial Balance */}
               {selfSubTab === 'double_entry' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
                   <div className={`alert ${doubleEntry.isBalanced ? 'alert-success' : 'alert-danger'}`} style={{ marginBottom: 0 }}>
                     <CheckCircle2 size={17} style={{ flexShrink: 0, marginTop: 2 }} />
                     <div>
@@ -688,8 +791,8 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                     </div>
                   </div>
 
-                  <div>
-                    <h4 style={{ margin: '0 0 8px', fontSize: 15 }}>① 표준재무상태표 당기 증감 요약</h4>
+                  <div className="tax-section-block">
+                    <h4 style={{ margin: '0 0 10px', fontSize: 15 }}>① 표준재무상태표 당기 증감 요약</h4>
                     <div className="table-wrap">
                       <table className="ledger-table">
                         <thead>
@@ -698,7 +801,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                             <th>계정코드</th>
                             <th>표준 계정과목</th>
                             <th className="num-col">당기 증감액 (원)</th>
-                            <th>복사</th>
+                            <th className="no-print">복사</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -720,7 +823,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               <td className="tabular">{l.accountCode}</td>
                               <td><strong>{l.accountName}</strong></td>
                               <td className="num-col tabular">{formatKRW(l.amount)}</td>
-                              <td>
+                              <td className="no-print">
                                 <button
                                   type="button"
                                   className="btn btn-ghost btn-sm"
@@ -731,13 +834,30 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               </td>
                             </tr>
                           ))}
+                          <tr style={{ background: 'var(--bg-subtle)' }}>
+                            <td colSpan={3}><strong>자산 변동 총계</strong></td>
+                            <td className="num-col tabular"><strong>{formatKRW(doubleEntry.balanceSheet.totalAssetsDelta)}</strong></td>
+                            <td className="no-print">-</td>
+                          </tr>
+                          <tr style={{ background: 'var(--secondary-soft)' }}>
+                            <td colSpan={3}><strong>부채 + 자본 변동 총계 (자산 변동과 일치)</strong></td>
+                            <td className="num-col tabular">
+                              <strong>
+                                {formatKRW(
+                                  doubleEntry.balanceSheet.totalLiabilitiesDelta +
+                                    doubleEntry.balanceSheet.totalEquityDelta
+                                )}
+                              </strong>
+                            </td>
+                            <td className="no-print">-</td>
+                          </tr>
                         </tbody>
                       </table>
                     </div>
                   </div>
 
-                  <div>
-                    <h4 style={{ margin: '0 0 8px', fontSize: 15 }}>② 합계잔액시산표</h4>
+                  <div className="tax-section-block">
+                    <h4 style={{ margin: '0 0 10px', fontSize: 15 }}>② 합계잔액시산표</h4>
                     <div className="table-wrap">
                       <table className="ledger-table">
                         <thead>
@@ -763,14 +883,21 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               <td className="num-col tabular">{tb.creditBalance ? formatKRW(tb.creditBalance) : '-'}</td>
                             </tr>
                           ))}
+                          <tr style={{ background: 'var(--secondary-soft)' }}>
+                            <td colSpan={3}><strong>합계잔액시산표 총계</strong></td>
+                            <td className="num-col tabular"><strong>{formatKRW(doubleEntry.totalDebit)}</strong></td>
+                            <td className="num-col tabular"><strong>{formatKRW(doubleEntry.totalCredit)}</strong></td>
+                            <td className="num-col tabular"><strong>{formatKRW(tbBalanceSums.debitBal)}</strong></td>
+                            <td className="num-col tabular"><strong>{formatKRW(tbBalanceSums.creditBal)}</strong></td>
+                          </tr>
                         </tbody>
                       </table>
                     </div>
                   </div>
 
-                  <div>
-                    <h4 style={{ margin: '0 0 8px', fontSize: 15 }}>
-                      ③ 복식부기 자동 분개장 (최근 {Math.min(doubleEntry.journalLines.length, 40)}줄 미리보기 · 전체는 엑셀 출력)
+                  <div className="tax-section-block">
+                    <h4 style={{ margin: '0 0 10px', fontSize: 15 }}>
+                      ③ 복식부기 자동 분개장 (최근 {Math.min(doubleEntry.journalLines.length, 60)}줄 미리보기 · 전체는 엑셀 출력)
                     </h4>
                     <div className="table-wrap">
                       <table className="ledger-table">
@@ -786,7 +913,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                           </tr>
                         </thead>
                         <tbody>
-                          {doubleEntry.journalLines.slice(0, 40).map((jl, idx) => (
+                          {doubleEntry.journalLines.slice(0, 60).map((jl, idx) => (
                             <tr key={`${jl.entryId}_${jl.side}_${idx}`}>
                               <td className="tabular">{jl.evidenceCode}</td>
                               <td className="tabular">{jl.transactionDate}</td>
@@ -818,7 +945,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                   <div className="alert alert-info" style={{ marginBottom: 0 }}>
                     <div>
-                      <strong>홈택스 부가가치세 직접 신고 요약</strong> — 수동 입력된 매출 부가세와 적격증빙 매입세액 공제 대상 건을 집계했습니다. 면세사업자·개인 비사업자는 부가세 신고 대상이 아닙니다.
+                      <strong>홈택스 부가가치세 직접 신고 요약</strong> — 수동 입력된 매출 부가세, 면세수입(과세표준명세), 적격증빙 공제·불공제 매입세액을 구분 집계했습니다. 면세사업자·개인 비사업자는 부가세 신고 대상이 아니며, 간이과세자는 매입세액 전액 공제·환급이 불가합니다(공급대가 0.5% 세액공제만 적용).
                     </div>
                   </div>
                   <div className="table-wrap">
@@ -828,7 +955,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                           <th>부가세 신고 항목</th>
                           <th className="num-col">공급가액</th>
                           <th className="num-col">세액 (부가세)</th>
-                          <th>복사</th>
+                          <th className="no-print">복사</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -836,39 +963,49 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                           <td><strong>① 과세 매출 (매출세액)</strong></td>
                           <td className="num-col tabular">{formatKRW(selfSummary.vatSalesSupply)}</td>
                           <td className="num-col tabular"><strong>{formatKRW(selfSummary.vatSalesTax)}</strong></td>
-                          <td>
+                          <td className="no-print">
                             <button type="button" className="btn btn-ghost btn-sm" onClick={() => copyAmount('vat_s', selfSummary.vatSalesTax)}>
                               {copiedKey === 'vat_s' ? <Check size={14} /> : <Copy size={14} />} 세액 복사
                             </button>
                           </td>
                         </tr>
                         <tr>
-                          <td><strong>② 매입세액 공제 가능분</strong></td>
+                          <td><strong>② 면세 매출액 (과세표준명세 면세수입금액)</strong></td>
+                          <td className="num-col tabular">{formatKRW(selfSummary.vatExemptSalesAmount)}</td>
+                          <td className="num-col tabular">0원</td>
+                          <td className="no-print">
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => copyAmount('vat_ex', selfSummary.vatExemptSalesAmount)}>
+                              {copiedKey === 'vat_ex' ? <Check size={14} /> : <Copy size={14} />} 금액 복사
+                            </button>
+                          </td>
+                        </tr>
+                        <tr>
+                          <td><strong>③ 매입세액 공제 가능분</strong></td>
                           <td className="num-col tabular">{formatKRW(selfSummary.vatDeductiblePurchaseSupply)}</td>
                           <td className="num-col tabular" style={{ color: 'var(--success-text)' }}>
                             <strong>-{formatKRW(selfSummary.vatDeductiblePurchaseTax)}</strong>
                           </td>
-                          <td>
+                          <td className="no-print">
                             <button type="button" className="btn btn-ghost btn-sm" onClick={() => copyAmount('vat_p', selfSummary.vatDeductiblePurchaseTax)}>
                               {copiedKey === 'vat_p' ? <Check size={14} /> : <Copy size={14} />} 세액 복사
                             </button>
                           </td>
                         </tr>
                         <tr>
-                          <td>③ 매입세액 불공제 · 면세분 (참고)</td>
-                          <td className="num-col">-</td>
+                          <td>④ 매입세액 불공제분 (부가세 기재건 · 공제받지 못할 매입세액 명세)</td>
+                          <td className="num-col tabular">{formatKRW(selfSummary.vatNonDeductiblePurchaseSupply)}</td>
                           <td className="num-col tabular">{formatKRW(selfSummary.vatNonDeductiblePurchaseTax)}</td>
-                          <td>-</td>
+                          <td className="no-print">-</td>
                         </tr>
-                        <tr style={{ background: 'var(--primary-soft)' }}>
-                          <td><strong>예상 납부 (음수 시 환급) 세액 (① - ②)</strong></td>
+                        <tr style={{ background: 'var(--secondary-soft)' }}>
+                          <td><strong>예상 납부 (음수 시 환급) 세액 (① - ③)</strong></td>
                           <td className="num-col">-</td>
                           <td className="num-col tabular">
-                            <strong style={{ color: 'var(--accent-primary)', fontSize: 15 }}>
+                            <strong style={{ color: 'var(--text-primary)', fontSize: 15 }}>
                               {formatKRW(selfSummary.estimatedVatPayable)}
                             </strong>
                           </td>
-                          <td>
+                          <td className="no-print">
                             <button type="button" className="btn btn-secondary btn-sm" onClick={() => copyAmount('vat_net', selfSummary.estimatedVatPayable)}>
                               {copiedKey === 'vat_net' ? <Check size={14} /> : <Copy size={14} />} 복사
                             </button>
@@ -878,8 +1015,8 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                     </table>
                   </div>
 
-                  <div>
-                    <h4 style={{ margin: '0 0 8px', fontSize: 15 }}>증빙유형별 집계 (세금계산서 · 카드 · 현금영수증 대조용)</h4>
+                  <div className="tax-section-block">
+                    <h4 style={{ margin: '0 0 10px', fontSize: 15 }}>증빙유형별 집계 (세금계산서 · 카드 · 현금영수증 대조용)</h4>
                     <div className="table-wrap">
                       <table className="ledger-table">
                         <thead>
@@ -910,24 +1047,32 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                 </div>
               )}
 
-              {/* Subtab 4: Capital Gains Property-by-Property Breakdown */}
+              {/* Subtab 4: Capital Gains / Property Trading Breakdown */}
               {selfSubTab === 'capital_gains' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                   <div className="alert alert-info" style={{ marginBottom: 0 }}>
                     <div>
-                      <strong>양도소득세 직접 신고용 물건별 필요경비 명세</strong> — 취득가액(낙찰가/매매가 + 취득세·법무사·채권·명도·중개보수)과 자본적 지출은 필요경비로 인정되며, 수익적 지출(도배·장판·청소 등)은 개인 양도세 계산 시 제외 참고용으로 분리 표시됩니다.
+                      <strong>
+                        {isIndividual
+                          ? '양도소득세 직접 신고용 물건별 필요경비 명세'
+                          : '부동산 매매차익 예정신고 · 물건별 취득원가 명세 (누적 원가 기준)'}
+                      </strong>{' '}
+                      — 다년도에 걸친 취득가액·자본적지출을 물건별로 누적 집계하며(공제받은 매입부가세 제외), 매도 완료 물건은{' '}
+                      <strong>양도일이 속하는 달의 말일로부터 2개월 이내 예정신고</strong> 대상입니다.
+                      {!isIndividual &&
+                        ' 부동산매매사업자는 소득세법 제64조(비교과세)에 따라 종합소득세율과 양도소득세율(단기매매 중과 포함) 중 큰 세액이 적용될 수 있으므로 예정신고 시 반드시 확인하세요.'}
                     </div>
                   </div>
                   <div className="table-wrap">
                     <table className="ledger-table">
                       <thead>
                         <tr>
-                          <th>물건 (거래방식)</th>
-                          <th className="num-col">취득가·부대비용</th>
+                          <th>물건 (거래방식 · 예정신고기한)</th>
+                          <th className="num-col">취득가·부대비용(누적)</th>
                           <th className="num-col">자본적지출(인정)</th>
-                          <th className="num-col">수익적지출(제외참고)</th>
-                          <th className="num-col">매도(양도)대금</th>
-                          <th className="num-col">예상 양도차익</th>
+                          <th className="num-col">수익적지출(참고)</th>
+                          <th className="num-col">매도대금(공급가)</th>
+                          <th className="num-col">예상 매매·양도차익</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -935,8 +1080,18 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                           <tr key={pt.caseId}>
                             <td>
                               <div style={{ fontWeight: 700 }}>{pt.title}</div>
-                              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                                {pt.caseNumber} · {pt.saleTypeLabel}
+                              <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                                <span>{pt.caseNumber} · {pt.saleTypeLabel}</span>
+                                {pt.provisionalFilingDeadline && (
+                                  <span className="tag tag-amber">
+                                    예정신고 기한: {pt.provisionalFilingDeadline}
+                                  </span>
+                                )}
+                                {pt.unqualifiedCapitalRepair > 0 && (
+                                  <span className="tag tag-red">
+                                    적격증빙 미비 자본적지출 {formatKRW(pt.unqualifiedCapitalRepair)}
+                                  </span>
+                                )}
                               </div>
                             </td>
                             <td className="num-col tabular">{formatKRW(pt.acquisitionPrice)}</td>
@@ -949,7 +1104,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                             </td>
                             <td className="num-col tabular">
                               {pt.disposalProceeds > 0 ? (
-                                <strong style={{ color: 'var(--accent-primary)' }}>
+                                <strong style={{ color: 'var(--text-primary)' }}>
                                   {formatKRW(pt.estimatedTransferGain)}
                                 </strong>
                               ) : (
@@ -998,7 +1153,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <div className="no-print" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn btn-primary"
@@ -1011,6 +1166,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                     mode: 'zip',
                     bookkeepingMode,
                     filteredEntries,
+                    allEntries: entries,
                   })
                 }
               >
@@ -1032,6 +1188,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                     mode: 'excel',
                     bookkeepingMode,
                     filteredEntries,
+                    allEntries: entries,
                   })
                 }
               >
@@ -1051,6 +1208,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                     mode: 'pdf',
                     bookkeepingMode,
                     filteredEntries,
+                    allEntries: entries,
                   })
                 }
               >
@@ -1070,6 +1228,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                     mode: 'drive',
                     bookkeepingMode,
                     filteredEntries,
+                    allEntries: entries,
                   })
                 }
               >

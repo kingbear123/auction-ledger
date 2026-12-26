@@ -170,6 +170,20 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
     setError('');
   }, [open, editingCase]);
 
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving && !ocrRunning) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, saving, ocrRunning, onClose]);
+
   const bidNum = Number(winningBidAmount.replace(/[^\d]/g, '')) || 0;
   const appraisalNum = Number(appraisalAmount.replace(/[^\d]/g, '')) || 0;
   const depositNum = Number(depositAmount.replace(/[^\d]/g, '')) || 0;
@@ -986,6 +1000,28 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                       onChange={(e) => setExclusiveAreaSqm(e.target.value)}
                     />
                   </div>
+                  <div className="form-field full">
+                    <label className="form-label" htmlFor="re-purpose">
+                      취득 · 보유 목적 (복식부기 계정 및 부가세 판정 기준)
+                    </label>
+                    <select
+                      id="re-purpose"
+                      className="select"
+                      value={acquisitionPurpose}
+                      onChange={(e) =>
+                        setAcquisitionPurpose(
+                          e.target.value as NonNullable<CaseMetadata['acquisitionPurpose']>
+                        )
+                      }
+                    >
+                      <option value="trading">매매 · 단기매각용 (재고자산 146 판매용부동산)</option>
+                      <option value="rental">임대 · 보유수익용 (고정자산 202 건물·부동산 / 주택임대 면세)</option>
+                      <option value="self_use">자가 사용 · 사업장용 (고정자산 202 건물·부동산)</option>
+                    </select>
+                    <span className="field-hint">
+                      주택 임대용은 전용면적과 무관하게 부가가치세 면세(매입세액 불공제)로 처리됩니다.
+                    </span>
+                  </div>
                 </>
               )}
 
@@ -1034,7 +1070,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                         checked={isNonBusinessPassengerCar}
                         onChange={(e) => setIsNonBusinessPassengerCar(e.target.checked)}
                       />
-                      비영업용 소형승용차 (개별소비세 과세대상)
+                      비영업용 승용자동차 (8인승 이하 개별소비세 과세대상 — 부가세 매입세액 불공제)
                     </label>
                   </div>
                 </>
@@ -1089,7 +1125,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
               취소
             </button>
             <button type="submit" className="btn btn-primary" disabled={saving || ocrRunning}>
-              {saving ? '저장 중...' : editingCase ? '변경사항 저장' : '사건 등록하기'}
+              {saving ? '저장 중...' : editingCase ? '변경사항 저장' : '물건 등록하기'}
             </button>
           </div>
         </form>

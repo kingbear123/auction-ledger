@@ -1,6 +1,6 @@
 import type { AuctionCase, BusinessEntity, DocCategory } from '../types/domain';
 import { ASSET_TYPE_LABELS, getDriveSubfolderForCategory } from '../lib/taxBookkeepingEngine';
-import { fetchWorkspaceApi, getAccessToken } from './googleAuth';
+import { clearAccessToken, fetchWorkspaceApi, getAccessToken } from './googleAuth';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API =
@@ -27,6 +27,17 @@ export function formatBusinessFolderName(business: BusinessEntity): string {
   return bizNoPart ? `${namePart}_${bizNoPart}` : namePart;
 }
 
+async function isActiveDriveFolder(folderId: string): Promise<boolean> {
+  try {
+    const meta = await fetchWorkspaceApi<{ id: string; trashed?: boolean }>(
+      `${DRIVE_API}/files/${encodeURIComponent(folderId)}?fields=id,trashed`
+    );
+    return Boolean(meta?.id) && !meta.trashed;
+  } catch {
+    return false;
+  }
+}
+
 async function findOrCreateFolder(name: string, parentId?: string): Promise<string> {
   const parentFilter = parentId ? ` and '${escapeDriveQuery(parentId)}' in parents` : '';
   const q = `mimeType='application/vnd.google-apps.folder' and name='${escapeDriveQuery(name)}' and trashed=false${parentFilter}`;
@@ -51,15 +62,8 @@ async function findOrCreateFolder(name: string, parentId?: string): Promise<stri
 }
 
 export async function ensureArchiveRootFolder(existingRootId?: string): Promise<string> {
-  if (existingRootId) {
-    try {
-      await fetchWorkspaceApi<{ id: string }>(
-        `${DRIVE_API}/files/${encodeURIComponent(existingRootId)}?fields=id,trashed`
-      );
-      return existingRootId;
-    } catch {
-      // Recreate if deleted or inaccessible
-    }
+  if (existingRootId && (await isActiveDriveFolder(existingRootId))) {
+    return existingRootId;
   }
   return findOrCreateFolder(ARCHIVE_ROOT_NAME);
 }
@@ -68,15 +72,8 @@ export async function ensureBusinessDriveFolder(
   rootFolderId: string,
   business: BusinessEntity
 ): Promise<string> {
-  if (business.driveFolderId) {
-    try {
-      await fetchWorkspaceApi<{ id: string }>(
-        `${DRIVE_API}/files/${encodeURIComponent(business.driveFolderId)}?fields=id`
-      );
-      return business.driveFolderId;
-    } catch {
-      // Recreate below
-    }
+  if (business.driveFolderId && (await isActiveDriveFolder(business.driveFolderId))) {
+    return business.driveFolderId;
   }
   const folderName = formatBusinessFolderName(business);
   return findOrCreateFolder(folderName, rootFolderId);
@@ -86,15 +83,8 @@ export async function ensureCaseDriveFolder(
   businessFolderId: string,
   auctionCase: AuctionCase
 ): Promise<string> {
-  if (auctionCase.driveFolderId) {
-    try {
-      await fetchWorkspaceApi<{ id: string }>(
-        `${DRIVE_API}/files/${encodeURIComponent(auctionCase.driveFolderId)}?fields=id`
-      );
-      return auctionCase.driveFolderId;
-    } catch {
-      // Recreate below
-    }
+  if (auctionCase.driveFolderId && (await isActiveDriveFolder(auctionCase.driveFolderId))) {
+    return auctionCase.driveFolderId;
   }
   const safeTitle = sanitizeFolderName(auctionCase.title, 40);
   const folderName = `[${ASSET_TYPE_LABELS[auctionCase.assetType]}] ${auctionCase.caseNumber}_${safeTitle}`;
@@ -147,6 +137,11 @@ async function multipartUpload(
     },
     body: bodyBlob,
   });
+
+  if (res.status === 401) {
+    clearAccessToken();
+    throw new Error('Google Drive 인증 토큰이 만료되었습니다. 설정에서 Google Drive를 다시 연결해 주세요.');
+  }
 
   if (!res.ok) {
     throw new Error(`Google Drive 업로드 실패 (${res.status}): ${(await res.text()) || res.statusText}`);

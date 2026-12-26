@@ -94,8 +94,8 @@ interface SmartCaptureModalProps {
   onSave: (payload: SmartCaptureSavePayload) => Promise<void>;
 }
 
-const EXPENSE_QUICK_IDS = ['낙찰가/잔금', '취득세·등록세', '법무사·등기비', '자본적지출(수리)', '중개보수', '대출이자'];
-const INCOME_QUICK_IDS = ['매도대금(양도/매각)', '계약금·중도금 수령', '월세·임대료 수입', '보증금·간주임대료', '배당금·공탁금 수령'];
+const EXPENSE_QUICK_IDS = ['낙찰가/잔금', '취득세·등록세', '법무사·등기비', '취득 중개보수', '자본적지출(수리)', '중개보수', '대출이자'];
+const INCOME_QUICK_IDS = ['매도대금(양도/매각)', '계약금·중도금 수령', '월세·임대료 수입', '임대보증금 수령', '배당금·공탁금 수령'];
 
 export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
   open,
@@ -219,10 +219,25 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, defaultCaseId, initialFlow, editingEntry, initialInboxItem]);
 
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving && !ocrRunning) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, saving, ocrRunning, onClose]);
+
   const selectedCase = cases.find((c) => c.id === caseId);
   const activeCategories = txFlow === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
 
   const recomputeTaxRules = (overrides: {
+    caseId?: string;
     auctionCategory?: string;
     totalAmount?: number;
     vatAmount?: number;
@@ -230,6 +245,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
     ledgerSection?: LedgerSection;
     expenditureNature?: ExpenditureNature;
   }) => {
+    const nextCase = overrides.caseId ? cases.find((c) => c.id === overrides.caseId) : selectedCase;
     const nextCat = overrides.auctionCategory ?? auctionCategory;
     const nextTotal = overrides.totalAmount ?? totalAmount;
     const nextVat = overrides.vatAmount ?? vatAmount;
@@ -243,7 +259,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
         ledgerSection: overrides.ledgerSection,
         expenditureNature: overrides.expenditureNature,
       },
-      selectedCase,
+      nextCase,
       userProfile
     );
     setLedgerSection(res.ledgerSection);
@@ -367,6 +383,14 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
       setError('장부 적요(거래내용)를 입력해 주세요.');
       return;
     }
+    if (saveToLedger && supplyAmount + vatAmount !== totalAmount) {
+      setError('공급가액 + 부가세 합계가 합계금액과 일치하지 않습니다. 금액을 확인해 주세요.');
+      return;
+    }
+    if (description.trim().length > 200 || memo.trim().length > 500 || counterpartyName.trim().length > 100) {
+      setError('적요(200자), 거래처(100자), 메모(500자) 입력 한도를 초과했습니다.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
@@ -460,7 +484,11 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
                       id="cap-case"
                       className="select"
                       value={caseId}
-                      onChange={(e) => setCaseId(e.target.value)}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setCaseId(nextId);
+                        recomputeTaxRules({ caseId: nextId });
+                      }}
                       required
                     >
                       {cases.length === 0 ? (
@@ -542,20 +570,30 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
                     </div>
                   )}
 
-                  {/* Quick real OCR sample generator for desktop testing */}
-                  <div className="card" style={{ padding: 12, background: 'var(--bg-paper)' }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {/* Quick real OCR sample generator tucked into collapsible details */}
+                  <details className="card" style={{ padding: '10px 12px', background: 'var(--bg-paper)', boxShadow: 'none' }}>
+                    <summary
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: 'var(--text-secondary)',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
                       <Sparkles size={14} />
-                      PC에서 바로 OCR 자동 인식 테스트하기
-                    </div>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      샘플 영수증으로 OCR 자동 인식 체험하기
+                    </summary>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
                         disabled={ocrRunning}
                         onClick={() => handleSampleTest('acquisition_tax')}
                       >
-                        취득세 납부확인서 샘플 인식
+                        취득세 납부확인서 샘플
                       </button>
                       <button
                         type="button"
@@ -563,10 +601,10 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
                         disabled={ocrRunning}
                         onClick={() => handleSampleTest('interior_invoice')}
                       >
-                        샷시·보일러 세금계산서 샘플 인식
+                        샷시·보일러 세금계산서 샘플
                       </button>
                     </div>
-                  </div>
+                  </details>
 
                   {ocrRunning && (
                     <div className="card" style={{ padding: 12 }}>
@@ -878,8 +916,10 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
                             value={supplyAmount || ''}
                             onChange={(e) => {
                               const sup = Number(e.target.value.replace(/[^\d]/g, '')) || 0;
+                              const nextTotal = sup + vatAmount;
                               setSupplyAmount(sup);
-                              setTotalAmount(sup + vatAmount);
+                              setTotalAmount(nextTotal);
+                              recomputeTaxRules({ totalAmount: nextTotal, vatAmount });
                             }}
                           />
                           <input

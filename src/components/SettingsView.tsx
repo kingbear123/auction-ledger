@@ -1,14 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeftRight, CheckCircle2, FolderPlus, HardDrive, Save } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  CheckCircle2,
+  FolderPlus,
+  HardDrive,
+  LogOut,
+  Save,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import type { BusinessEntity, BusinessType } from '../types/domain';
 import { BUSINESS_TYPE_LABELS } from '../lib/taxBookkeepingEngine';
 import { formatBusinessFolderName } from '../services/googleDrive';
 import { GoogleAuthButton } from './GoogleAuthButton';
+import type { LegalTab } from './LegalModal';
 
 interface SettingsViewProps {
   activeBusiness: BusinessEntity | null;
   businessCount: number;
   driveConnected: boolean;
+  userEmail: string;
+  demoMode: boolean;
   onSaveBusiness: (data: {
     businessType: BusinessType;
     businessName: string;
@@ -19,16 +31,24 @@ interface SettingsViewProps {
   onSwitchBusiness: () => void;
   onCreateDriveFolderForBusiness: () => Promise<void>;
   onConnectDrive: () => Promise<void>;
+  onOpenLegal: (tab: LegalTab) => void;
+  onSignOut: () => void;
+  onDeleteAllData: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   activeBusiness,
   businessCount,
   driveConnected,
+  userEmail,
+  demoMode,
   onSaveBusiness,
   onSwitchBusiness,
   onCreateDriveFolderForBusiness,
   onConnectDrive,
+  onOpenLegal,
+  onSignOut,
+  onDeleteAllData,
 }) => {
   const [businessType, setBusinessType] = useState<BusinessType>(activeBusiness?.businessType || 'general');
   const [businessName, setBusinessName] = useState(activeBusiness?.businessName || '');
@@ -70,7 +90,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 780 }}>
       {/* Multi-business Switcher Banner */}
       <div className="card">
-        <div className="card-header" style={{ marginBottom: 10 }}>
+        <div className="card-header" style={{ marginBottom: 10, flexWrap: 'wrap' }}>
           <div>
             <h2 className="card-title">현재 로그인 중인 사업자</h2>
             <p className="card-subtitle">
@@ -100,7 +120,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div>
             <h2 className="card-title">사업자 세무 정보 수정</h2>
             <p className="card-subtitle">
-              설정한 상호·대표자·사업자번호·과세유형이 간편장부 및 세무사 전달용 엑셀·PDF 표지에 반영됩니다.
+              설정한 상호·대표자·사업자번호·과세유형이 세무장부 및 홈택스 신고 서식·엑셀·PDF 표지에 반영됩니다.
             </p>
           </div>
         </div>
@@ -195,14 +215,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Google Drive Per-Business Folder */}
       <div className="card">
-        <div className="card-header">
+        <div className="card-header" style={{ flexWrap: 'wrap' }}>
           <div>
             <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <HardDrive size={17} />
               Google Drive 사업자 전용 폴더 연동
             </h3>
             <p className="card-subtitle">
-              이 사업자의 모든 사건 증빙과 세무사 전달 패키지는 전용 폴더{' '}
+              이 사업자의 모든 물건 증빙과 세무사 전달 패키지는 전용 폴더{' '}
               <code>
                 /낙찰장부_아카이브/{activeBusiness ? formatBusinessFolderName(activeBusiness) : '사업자명'}
               </code>{' '}
@@ -227,6 +247,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               <FolderPlus size={15} />
               {activeBusiness.driveFolderId ? '사업자 Drive 폴더 확인/재생성' : '이 사업자 전용 Drive 폴더 만들기'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Play Store Mandatory Account, Privacy, Terms & Full Data Deletion Controls (Mobile & Desktop) */}
+      <div className="card">
+        <div className="card-header" style={{ marginBottom: 14 }}>
+          <div>
+            <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <ShieldCheck size={17} color="var(--secondary-text)" />
+              계정 · 개인정보처리방침 · 약관 · 데이터 삭제
+            </h3>
+            <p className="card-subtitle">
+              로그인 계정: <strong>{userEmail || '미로그인'}</strong>
+            </p>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+          <button
+            type="button"
+            className="btn btn-neutral btn-sm"
+            onClick={() => onOpenLegal('privacy')}
+          >
+            개인정보처리방침
+          </button>
+          <button
+            type="button"
+            className="btn btn-neutral btn-sm"
+            onClick={() => onOpenLegal('terms')}
+          >
+            서비스 이용약관
+          </button>
+          <button
+            type="button"
+            className="btn btn-neutral btn-sm"
+            onClick={() => onOpenLegal('disclaimer')}
+          >
+            세무 면책 · 데이터 삭제 안내
+          </button>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            gap: 10,
+            flexWrap: 'wrap',
+            paddingTop: 14,
+            borderTop: '1px solid var(--border-hairline)',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <button type="button" className="btn btn-neutral btn-sm" onClick={onSignOut}>
+            <LogOut size={15} />
+            {demoMode ? '체험 모드 종료' : 'Google 로그아웃'}
+          </button>
+
+          {!demoMode && (
+            <button type="button" className="btn btn-danger btn-sm" onClick={onDeleteAllData}>
+              <Trash2 size={15} />
+              계정 내 모든 데이터 영구 삭제
             </button>
           )}
         </div>

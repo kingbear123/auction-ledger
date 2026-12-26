@@ -1,4 +1,3 @@
-import { createWorker } from 'tesseract.js';
 import type { DocCategory, EvidenceType, ParsedOcrFields, PaymentMethod } from '../types/domain';
 import { todayISO } from './taxBookkeepingEngine';
 
@@ -26,24 +25,37 @@ export async function compressImageForStorage(
     });
 
     const ratio = img.width > maxWidth ? maxWidth / img.width : 1;
-    const width = Math.max(1, Math.round(img.width * ratio));
-    const height = Math.max(1, Math.round(img.height * ratio));
+    let width = Math.max(1, Math.round(img.width * ratio));
+    let height = Math.max(1, Math.round(img.height * ratio));
 
     const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D context unavailable');
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
+    const drawToCanvas = (w: number, h: number) => {
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas 2D context unavailable');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+    };
+
+    drawToCanvas(width, height);
 
     let q = quality;
     let dataUrl = canvas.toDataURL('image/jpeg', q);
     // Keep comfortably under Firestore 900KB field limit
     while (dataUrl.length > 780_000 && q > 0.35) {
-      q -= 0.1;
+      q = Math.max(0.35, q - 0.1);
       dataUrl = canvas.toDataURL('image/jpeg', q);
+    }
+    // If still > 780KB (e.g. dense high-res scan), downscale dimensions iteratively
+    let scaleAttempts = 0;
+    while (dataUrl.length > 780_000 && scaleAttempts < 4 && width > 480) {
+      width = Math.max(480, Math.round(width * 0.8));
+      height = Math.max(360, Math.round(height * 0.8));
+      drawToCanvas(width, height);
+      dataUrl = canvas.toDataURL('image/jpeg', q);
+      scaleAttempts++;
     }
 
     const blob = await new Promise<Blob>((resolve, reject) => {
@@ -71,7 +83,8 @@ export async function runBrowserKoreanOcr(
   imageSource: Blob | string,
   onProgress?: (pct: number, statusText: string) => void
 ): Promise<ParsedOcrFields> {
-  onProgress?.(8, 'OCR 엔진 초기화 중...');
+  onProgress?.(8, 'OCR 엔진 모듈 불러오는 중...');
+  const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('kor+eng', 1, {
     logger: (m) => {
       if (m.status === 'loading tesseract core') onProgress?.(15, '문자 인식 코어 로딩 중...');
@@ -89,7 +102,7 @@ export async function runBrowserKoreanOcr(
     const result = await worker.recognize(imageSource);
     const rawText = (result.data.text || '').trim();
     const confidence = Math.max(0, Math.min(1, (result.data.confidence || 0) / 100));
-    onProgress?.(100, '자동 분류 및 간편장부 매핑 완료');
+    onProgress?.(100, '자동 분류 및 세무장부 매핑 완료');
     return parseKoreanAuctionDocumentText(rawText, confidence);
   } finally {
     await worker.terminate();
@@ -704,7 +717,8 @@ export async function runCaseNoticeOcr(
   imageSource: Blob | string,
   onProgress?: (pct: number, statusText: string) => void
 ): Promise<ParsedCaseNotice> {
-  onProgress?.(10, '결정문 OCR 엔진 초기화 중...');
+  onProgress?.(10, '결정문 OCR 엔진 모듈 불러오는 중...');
+  const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('kor+eng', 1, {
     logger: (m) => {
       if (m.status === 'loading tesseract core') onProgress?.(20, '문자 인식 코어 로딩 중...');

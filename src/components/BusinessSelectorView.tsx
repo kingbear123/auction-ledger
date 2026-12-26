@@ -6,12 +6,14 @@ import {
   HardDrive,
   LogOut,
   Plus,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
 import type { AuctionCase, BusinessEntity, BusinessType, LedgerEntry } from '../types/domain';
 import { BUSINESS_TYPE_LABELS } from '../lib/taxBookkeepingEngine';
 import { formatBusinessFolderName } from '../services/googleDrive';
+import type { LegalTab } from './LegalModal';
 
 interface BusinessSelectorViewProps {
   userEmail: string;
@@ -26,6 +28,7 @@ interface BusinessSelectorViewProps {
   ) => Promise<void>;
   onDeleteBusiness: (b: BusinessEntity) => Promise<void>;
   onSignOutGoogle: () => void;
+  onOpenLegal?: (tab: LegalTab) => void;
 }
 
 export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
@@ -38,6 +41,7 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
   onCreateBusiness,
   onDeleteBusiness,
   onSignOutGoogle,
+  onOpenLegal,
 }) => {
   const isFirstTime = businesses.length === 0;
   const [showCreateForm, setShowCreateForm] = useState(isFirstTime);
@@ -106,20 +110,30 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div className="brand-mark">낙</div>
+            <img
+              src="/icons/icon-192.png"
+              alt="낙찰장부"
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 11,
+                boxShadow: 'var(--shadow-subtle)',
+                flexShrink: 0,
+              }}
+            />
             <div>
               <div className="brand-title">낙찰장부</div>
               <div className="brand-sub">Multi-Business Tax Workspace</div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span className="tag tag-neutral" style={{ padding: '6px 12px', fontSize: 12.5 }}>
               Google 계정: {userEmail}
             </span>
             <button type="button" className="btn btn-ghost btn-sm" onClick={onSignOutGoogle}>
               <LogOut size={15} />
-              구글 로그아웃
+              Google 로그아웃
             </button>
           </div>
         </div>
@@ -131,8 +145,8 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
           </h1>
           <p style={{ margin: 0, fontSize: 15, color: 'var(--text-secondary)' }}>
             {isFirstTime
-              ? '하나의 Google 계정으로 여러 사업자(개인 · 매매사업자 · 임대사업자 등)를 각각 독립된 간편장부와 Google Drive 전용 폴더로 관리할 수 있습니다. 먼저 첫 사업자를 설정해 주세요.'
-              : '사업자마다 낙찰 사건, 간편장부, 세무사 전달 패키지, 그리고 Google Drive 보관 폴더가 완전히 분리되어 관리됩니다.'}
+              ? '하나의 Google 계정으로 여러 사업자(개인 · 매매사업자 · 임대사업자 · 법인 등)를 각각 독립된 세무장부와 Google Drive 전용 폴더로 관리할 수 있습니다. 먼저 첫 사업자를 설정해 주세요.'
+              : '사업자마다 물건, 세무장부, 홈택스 직접 신고 서식, 그리고 Google Drive 보관 폴더가 완전히 분리되어 관리됩니다.'}
           </p>
         </div>
 
@@ -165,7 +179,15 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
                   <article
                     key={b.id}
                     className="case-card"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => onSelectBusiness(b.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectBusiness(b.id);
+                      }
+                    }}
                   >
                     <div className="case-card-top">
                       <div>
@@ -208,7 +230,7 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
                       }}
                     >
                       <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-                        사건 {bCases.length}건 · 장부 {bEntries.length}건
+                        물건 {bCases.length}건 · 장부 {bEntries.length}건
                       </span>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         {businesses.length > 1 && bCases.length === 0 && bEntries.length === 0 && (
@@ -216,6 +238,7 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
                             type="button"
                             className="btn btn-ghost btn-sm"
                             title="빈 사업자 삭제"
+                            aria-label="빈 사업자 삭제"
                             onClick={(e) => {
                               e.stopPropagation();
                               onDeleteBusiness(b);
@@ -370,6 +393,34 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
                     : '새 사업자 등록하고 로그인하기'}
               </button>
             </form>
+          </div>
+        )}
+
+        {onOpenLegal && (
+          <div
+            style={{
+              marginTop: 32,
+              paddingTop: 18,
+              borderTop: '1px solid var(--border-hairline)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 10,
+              flexWrap: 'wrap',
+              fontSize: 12.5,
+              color: 'var(--text-muted)',
+            }}
+          >
+            <ShieldCheck size={14} />
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenLegal('privacy')}>
+              개인정보처리방침
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenLegal('terms')}>
+              이용약관
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenLegal('disclaimer')}>
+              세무 면책 · 데이터 삭제
+            </button>
           </div>
         )}
       </div>

@@ -1,18 +1,58 @@
 {
-  "name": "낙찰장부 — 경매 증빙 및 세무 간편장부",
+  "id": "/",
+  "name": "낙찰장부 — 셀프 세무기장 & 홈택스 직접신고",
   "short_name": "낙찰장부",
-  "description": "경매 낙찰 서류 촬영, 자동 인식, 간편장부 기장 및 세무사 전달 패키지 생성",
-  "start_url": "/",
+  "description": "세무 기장료 0원! 경매·공매·일반매매 물건별 증빙 촬영, 수입·지출 간편장부, 매출 8천만원 이상 복식부기 표준재무제표 및 홈택스 직접신고 앱",
+  "start_url": "/?source=pwa",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "any",
   "background_color": "#FAFAFA",
-  "theme_color": "#D946EF",
+  "theme_color": "#FAFAFA",
   "lang": "ko",
+  "dir": "ltr",
+  "categories": ["finance", "business", "productivity"],
   "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
     {
       "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "모바일 빠른 영수증 전송",
+      "short_name": "빠른전송",
+      "description": "현장에서 영수증·고지서를 바로 촬영해 PC 전송함으로 보냅니다.",
+      "url": "/?tab=inbox",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "홈택스 직접 세무신고",
+      "short_name": "직접신고",
+      "description": "간편장부·복식부기 표준서식 및 부가세·양도세 요약을 확인합니다.",
+      "url": "/?tab=export",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }

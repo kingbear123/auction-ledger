@@ -11,7 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { AuctionCase, AuctionDocument } from '../types/domain';
+import type { AuctionCase, AuctionDocument, DocumentBlob } from '../types/domain';
 import { compressImageForStorage, type CompressedImageResult } from '../lib/koreanOcrParser';
 import { fetchDocumentBlob } from '../lib/firestoreRepo';
 
@@ -24,6 +24,7 @@ interface QueuedPhoto {
 interface InboxViewProps {
   cases: AuctionCase[];
   pendingDocs: AuctionDocument[];
+  onLoadBlob?: (blobId: string) => Promise<DocumentBlob | null>;
   onQuickUploadBatch: (params: {
     caseId: string;
     memo: string;
@@ -39,6 +40,7 @@ const QUICK_MEMO_CHIPS = ['취득세', '법무사·등기', '명도·이사비',
 export const InboxView: React.FC<InboxViewProps> = ({
   cases,
   pendingDocs,
+  onLoadBlob,
   onQuickUploadBatch,
   onProcessInboxDoc,
   onPreviewDocument,
@@ -57,22 +59,25 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
   // Lazy-loaded thumbnails for pending inbox items
   const [thumbMap, setThumbMap] = useState<Record<string, string>>({});
+  const attemptedBlobIdsRef = useRef<Set<string>>(new Set());
   const [loadingDocId, setLoadingDocId] = useState<string | null>(null);
 
   const caseMap = useMemo(() => new Map(cases.map((c) => [c.id, c])), [cases]);
+  const loadBlob = onLoadBlob || fetchDocumentBlob;
 
   useEffect(() => {
     let cancelled = false;
     const loadMissingThumbs = async () => {
       for (const d of pendingDocs) {
-        if (!d.blobId || thumbMap[d.id]) continue;
+        if (!d.blobId || attemptedBlobIdsRef.current.has(d.blobId)) continue;
+        attemptedBlobIdsRef.current.add(d.blobId);
         try {
-          const blob = await fetchDocumentBlob(d.blobId);
+          const blob = await loadBlob(d.blobId);
           if (!cancelled && blob?.dataUrl) {
             setThumbMap((prev) => ({ ...prev, [d.id]: blob.dataUrl }));
           }
         } catch {
-          // Ignore individual thumbnail fetch failure
+          // Ignore individual thumbnail fetch failure (won't retry infinitely)
         }
       }
     };
@@ -80,7 +85,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pendingDocs, thumbMap]);
+  }, [pendingDocs, loadBlob]);
 
   const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -136,7 +141,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
     if (!dataUrl && docItem.blobId) {
       setLoadingDocId(docItem.id);
       try {
-        const blob = await fetchDocumentBlob(docItem.blobId);
+        const blob = await loadBlob(docItem.blobId);
         dataUrl = blob?.dataUrl || '';
       } finally {
         setLoadingDocId(null);

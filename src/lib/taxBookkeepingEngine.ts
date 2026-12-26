@@ -77,7 +77,7 @@ export const AUCTION_CATEGORIES: AuctionCategoryDef[] = [
     defaultDocCategory: 'tax_registration',
     driveSubfolder: '02_취득등기_세금',
     vatAlwaysExempt: true,
-    taxHint: '취득부대비용(채권할인 영수증 보관)',
+    taxHint: '취득부대비용 (금융기관·은행 매각 기준 할인액 한도 인정, 영수증 보관)',
   },
   {
     id: '명도·이사비',
@@ -89,7 +89,7 @@ export const AUCTION_CATEGORIES: AuctionCategoryDef[] = [
     defaultDocCategory: 'eviction',
     driveSubfolder: '03_명도_집행',
     vatAlwaysExempt: true,
-    taxHint: '명도합의서 + 계좌이체확인증 함께 보관 필수',
+    taxHint: '명도합의서+이체확인증 보관 (비사업자 양도세는 강제집행·소송비용만 인정 원칙)',
   },
   {
     id: '체납관리비',
@@ -112,7 +112,7 @@ export const AUCTION_CATEGORIES: AuctionCategoryDef[] = [
     defaultNature: 'capital',
     defaultDocCategory: 'repair',
     driveSubfolder: '04_수리_인테리어',
-    taxHint: '자산가치 증가 지출(양도세 필요경비 인정, 적격증빙 필수)',
+    taxHint: '자산가치 증가 지출(양도세 필요경비 인정 — 세금계산서·카드·현금영수증 필수)',
   },
   {
     id: '수익적지출(수선)',
@@ -123,7 +123,7 @@ export const AUCTION_CATEGORIES: AuctionCategoryDef[] = [
     defaultNature: 'revenue',
     defaultDocCategory: 'repair',
     driveSubfolder: '04_수리_인테리어',
-    taxHint: '사업자 당기 수선비(비사업자 양도세 필요경비 불인정 주의)',
+    taxHint: '사업자 당기 수선비 인정 (비사업자 개인 양도세 필요경비 불인정 주의)',
   },
   {
     id: '대출이자',
@@ -135,7 +135,7 @@ export const AUCTION_CATEGORIES: AuctionCategoryDef[] = [
     defaultDocCategory: 'holding_finance',
     driveSubfolder: '05_보유_금융_기타',
     vatAlwaysExempt: true,
-    taxHint: '금융비용(이자비용 기장, 부가세 면세)',
+    taxHint: '사업소득 이자비용 인정 (단, 비사업자 양도세 필요경비 불인정 · 부가세 면세)',
   },
   {
     id: '보유관리·보험',
@@ -146,18 +146,29 @@ export const AUCTION_CATEGORIES: AuctionCategoryDef[] = [
     defaultNature: 'operating',
     defaultDocCategory: 'holding_finance',
     driveSubfolder: '05_보유_금융_기타',
-    taxHint: '보유유지비(제세공과금/보험료/관리비)',
+    taxHint: '보유유지비(제세공과금/보험료/관리비 — 사업소득 필요경비)',
+  },
+  {
+    id: '취득 중개보수',
+    label: '부동산/차량 취득 중개보수 (매수 복비)',
+    flow: 'expense',
+    taxAccountLine: '취득부대비용(중개보수)',
+    defaultSection: 'fixed_asset',
+    defaultNature: 'acquisition',
+    defaultDocCategory: 'tax_registration',
+    driveSubfolder: '02_취득등기_세금',
+    taxHint: '취득원가 가산 (현금영수증·세금계산서 수취 필수)',
   },
   {
     id: '중개보수',
-    label: '부동산/차량 중개보수(복비 · 매수/매도 수수료)',
+    label: '양도 · 임대 중개보수 (매도/임대 복비)',
     flow: 'expense',
     taxAccountLine: '지급수수료(중개보수)',
     defaultSection: 'expense',
     defaultNature: 'acquisition',
     defaultDocCategory: 'holding_finance',
     driveSubfolder: '05_보유_금융_기타',
-    taxHint: '적격증빙(현금영수증·세금계산서) 수취 시 취득/양도 필요경비 인정',
+    taxHint: '매도·임대 수수료 — 적격증빙 수취 시 양도비·필요경비 인정',
   },
   {
     id: '기타비용',
@@ -171,7 +182,7 @@ export const AUCTION_CATEGORIES: AuctionCategoryDef[] = [
     taxHint: '일반 경비 처리',
   },
 
-  // ===== 수입 (매출 · 수익) =====
+  // ===== 수입 (매출 · 수익 · 보증금) =====
   {
     id: '매도대금(양도/매각)',
     label: '매도 대금 (양도 · 잔금 · 매각 수입)',
@@ -181,18 +192,18 @@ export const AUCTION_CATEGORIES: AuctionCategoryDef[] = [
     defaultNature: 'income',
     defaultDocCategory: 'holding_finance',
     driveSubfolder: '05_보유_금융_기타',
-    taxHint: '물건 매도/양도 대금 — 간편장부 수입(매출) 및 양도가액 반영',
+    taxHint: '물건 매도/양도 잔금 — 매도 완료 시 누적 선수금·취득원가가 자동 정산됩니다',
   },
   {
     id: '계약금·중도금 수령',
-    label: '매도 계약금 · 중도금 수령',
+    label: '매도 계약금 · 중도금 수령 (선수금)',
     flow: 'income',
-    taxAccountLine: '매도·양도수입',
+    taxAccountLine: '선수금(매도계약금)',
     defaultSection: 'income',
     defaultNature: 'income',
     defaultDocCategory: 'holding_finance',
     driveSubfolder: '05_보유_금융_기타',
-    taxHint: '매매 진행 중 수령한 계약금·중도금 (잔금일 귀속 시기 확인)',
+    taxHint: '잔금일 전 수령한 계약금·중도금 (복식부기 선수금 부채 → 잔금 시 매출 자동 대체)',
   },
   {
     id: '월세·임대료 수입',
@@ -203,19 +214,31 @@ export const AUCTION_CATEGORIES: AuctionCategoryDef[] = [
     defaultNature: 'income',
     defaultDocCategory: 'holding_finance',
     driveSubfolder: '05_보유_금융_기타',
-    taxHint: '부동산·차량·동산 임대료 수입 (상가/과세 임대 시 세금계산서·부가세 확인)',
+    taxHint: '임대료 수입 (상가 등 과세 임대 시 매월 약정일 세금계산서·매출부가세 확인)',
   },
   {
-    id: '보증금·간주임대료',
-    label: '임대 보증금 · 간주임대료 정산',
+    id: '임대보증금 수령',
+    label: '임대 보증금 수령 (반환 부채 · 소득 제외)',
     flow: 'income',
-    taxAccountLine: '임대수입(보증금·간주)',
+    taxAccountLine: '임대보증금(부채)',
+    defaultSection: 'income',
+    defaultNature: 'income',
+    defaultDocCategory: 'holding_finance',
+    driveSubfolder: '05_보유_금융_기타',
+    vatAlwaysExempt: true,
+    taxHint: '임차인에게 반환할 보증금 — 종소세 총수입금액에서 자동 제외되고 복식부기 부채로 기록됩니다',
+  },
+  {
+    id: '간주임대료 정산',
+    label: '간주임대료 정산 (상가 부가세 · 3주택↑ 종소세)',
+    flow: 'income',
+    taxAccountLine: '임대수입(간주임대료)',
     defaultSection: 'income',
     defaultNature: 'income',
     defaultDocCategory: 'holding_finance',
     driveSubfolder: '05_보유_금융_기타',
     vatAlwaysExempt: false,
-    taxHint: '상가/주택 보증금 수령 기록 또는 부가세·종소세 간주임대료 정산',
+    taxHint: '보증금 × 정기예금이자율로 계산된 간주임대료 (상가 부가세·주택 3채↑ 3억 초과 시)',
   },
   {
     id: '배당금·공탁금 수령',
@@ -250,11 +273,11 @@ export const AUCTION_CATEGORIES: AuctionCategoryDef[] = [
     defaultNature: 'income',
     defaultDocCategory: 'holding_finance',
     driveSubfolder: '05_보유_금융_기타',
-    taxHint: '임차인으로부터 별도 수령한 관리비·원상복구 정산금',
+    taxHint: '상가 임차인에게 별도 징수하는 관리비 수입은 부가세 과세(단순 실비 납부대행 제외)',
   },
   {
     id: '이자·환급·기타수입',
-    label: '세금 환급 · 이자 · 기타 사업수입',
+    label: '환급가산금 · 예금이자 · 기타 사업수입',
     flow: 'income',
     taxAccountLine: '기타 사업수입',
     defaultSection: 'income',
@@ -262,17 +285,31 @@ export const AUCTION_CATEGORIES: AuctionCategoryDef[] = [
     defaultDocCategory: 'etc',
     driveSubfolder: '05_보유_금융_기타',
     vatAlwaysExempt: true,
-    taxHint: '국세/지방세 환급금, 예금이자, 기타 잡수입 기록',
+    taxHint: '환급가산금(이자)·예금이자·기타 잡수입 (취득세 원금 환급은 취득원가에서 차감)',
   },
 ];
 
 export const EXPENSE_CATEGORIES = AUCTION_CATEGORIES.filter((c) => c.flow === 'expense');
 export const INCOME_CATEGORIES = AUCTION_CATEGORIES.filter((c) => c.flow === 'income');
 
+export function isLiabilityDepositCategory(categoryId: string): boolean {
+  return categoryId === '임대보증금 수령' || categoryId === '보증금·간주임대료';
+}
+
+export function isAdvanceReceiptCategory(categoryId: string): boolean {
+  return categoryId === '계약금·중도금 수령';
+}
+
 export function findCategoryDef(categoryId: string): AuctionCategoryDef {
   if (categoryId === '임대·매도수입') {
     return (
       AUCTION_CATEGORIES.find((c) => c.id === '매도대금(양도/매각)') ||
+      INCOME_CATEGORIES[0]
+    );
+  }
+  if (categoryId === '보증금·간주임대료') {
+    return (
+      AUCTION_CATEGORIES.find((c) => c.id === '임대보증금 수령') ||
       INCOME_CATEGORIES[0]
     );
   }
@@ -490,32 +527,49 @@ export function classifyAuctionExpense(
   const expenditureNature = input.expenditureNature || catDef.defaultNature;
   const warnings: string[] = [];
 
-  // 1. Check 30,000 KRW qualified evidence rule for expenses/acquisitions (excluding court/tax notices and income)
+  const bType = userProfile?.businessType || 'general';
+  const isIndividual = bType === 'individual';
+  const isSimplified = bType === 'simplified';
+  const isCorporate = bType === 'corporate' || bType === 'corporate_exempt';
+
+  // 1. Check 30,000 KRW qualified evidence rule for business expenses/acquisitions
+  //    (skip for income, non-business individuals, eviction agreements, and court/contract transfer payments for acquisition price or bank loan interest)
+  const isTransferExemptFromQualifiedRule =
+    input.evidenceType === 'transfer_agreement' &&
+    (catDef.id === '낙찰가/잔금' || catDef.id === '대출이자');
+
   if (
     ledgerSection !== 'income' &&
+    !isIndividual &&
     input.totalAmount > 30000 &&
     !isQualifiedEvidence(input.evidenceType) &&
-    input.auctionCategory !== '명도·이사비'
+    catDef.id !== '명도·이사비' &&
+    !isTransferExemptFromQualifiedRule
   ) {
     warnings.push('3만원 초과 비적격증빙 (가산세 2% 주의)');
   }
 
-  // 2. Eviction / unpaid maintenance fee special guidance
-  if (input.auctionCategory === '명도·이사비' && input.evidenceType === 'none') {
-    warnings.push('명도합의서 + 계좌이체확인증 첨부 필요');
+  // 2. Eviction / unpaid maintenance fee / capital repair evidence guidance
+  if (catDef.id === '명도·이사비') {
+    if (isIndividual) {
+      warnings.push('비사업자 양도세는 점유자 명도 합의금 원칙 불인정 (소송·강제집행 비용만 검토)');
+    } else if (input.evidenceType === 'none') {
+      warnings.push('명도합의서 + 계좌이체확인증 첨부 필요');
+    }
   }
-  if (input.auctionCategory === '체납관리비') {
+  if (catDef.id === '체납관리비') {
     warnings.push('공용부분 대납 증빙 확인 (세무 검토 권장)');
+  }
+  if (expenditureNature === 'capital' && !isQualifiedEvidence(input.evidenceType)) {
+    warnings.push('자본적지출 적격증빙 미비 — 양도세 필요경비 불인정 주의');
   }
 
   // 3. Revenue expenditure notice for capital gains tax (not applicable to corporations paying corporate income tax)
-  const isCorporate =
-    userProfile?.businessType === 'corporate' || userProfile?.businessType === 'corporate_exempt';
   if (expenditureNature === 'revenue' && !isCorporate) {
     warnings.push('수익적 지출 (개인 양도세 필요경비 불인정 주의)');
   }
 
-  // 4. VAT deductibility determination
+  // 4. VAT deductibility determination (부가가치세법 제26조, 제39조, 제63조)
   let isVatDeductible = false;
   const hasVatInvoice =
     (input.evidenceType === 'tax_invoice' ||
@@ -524,22 +578,36 @@ export function classifyAuctionExpense(
     input.vatAmount > 0;
 
   if (ledgerSection !== 'income' && hasVatInvoice && !catDef.vatAlwaysExempt) {
-    const isExemptUser =
-      userProfile?.businessType === 'exempt' ||
-      userProfile?.businessType === 'corporate_exempt' ||
-      userProfile?.businessType === 'individual';
+    const isExemptUser = bType === 'exempt' || bType === 'corporate_exempt' || isIndividual;
+    const subtype = auctionCase?.metadata.propertySubtype;
+    const purpose = auctionCase?.metadata.acquisitionPurpose;
+
+    const isLandAsset = auctionCase?.assetType === 'real_estate' && subtype === 'land';
+    const isResidentialRental =
+      auctionCase?.assetType === 'real_estate' &&
+      (subtype === 'apartment' || subtype === 'villa') &&
+      purpose === 'rental';
+    const isSmallHousing =
+      auctionCase?.assetType === 'real_estate' &&
+      (subtype === 'apartment' || subtype === 'villa') &&
+      typeof auctionCase.metadata.exclusiveAreaSqm === 'number' &&
+      auctionCase.metadata.exclusiveAreaSqm <= 85;
     const isExemptAsset =
-      auctionCase?.taxType === 'exempt' ||
-      (auctionCase?.assetType === 'real_estate' &&
-        (auctionCase.metadata.propertySubtype === 'apartment' ||
-          auctionCase.metadata.propertySubtype === 'villa') &&
-        typeof auctionCase.metadata.exclusiveAreaSqm === 'number' &&
-        auctionCase.metadata.exclusiveAreaSqm <= 85);
+      auctionCase?.taxType === 'exempt' || isLandAsset || isResidentialRental || isSmallHousing;
     const isNonBizCar =
       auctionCase?.assetType === 'vehicle' && Boolean(auctionCase.metadata.isNonBusinessPassengerCar);
 
     if (isExemptUser) {
       isVatDeductible = false;
+    } else if (isSimplified) {
+      isVatDeductible = false;
+      warnings.push('간이과세자 매입세액 전액공제·환급 불가 (공급대가 0.5% 세액공제만 적용)');
+    } else if (isLandAsset) {
+      isVatDeductible = false;
+      warnings.push('토지 관련 매입세액 불공제 (부가가치세법 제39조 제1항 제7호)');
+    } else if (isResidentialRental) {
+      isVatDeductible = false;
+      warnings.push('주택 임대용 자산 매입세액 불공제 (면적 무관 면세)');
     } else if (isExemptAsset) {
       isVatDeductible = false;
       warnings.push('면세 자산(85㎡ 이하 주택 등) 매입세액 불공제');
@@ -548,6 +616,13 @@ export function classifyAuctionExpense(
       warnings.push('비영업용 소형승용차 매입세액 불공제 주의');
     } else {
       isVatDeductible = true;
+      const isCommonAcquisitionFee =
+        auctionCase?.assetType === 'real_estate' &&
+        (subtype === 'commercial' || subtype === 'officetel') &&
+        (catDef.id === '법무사·등기비' || catDef.id === '취득 중개보수' || catDef.id === '중개보수');
+      if (auctionCase?.taxType === 'mixed' || isCommonAcquisitionFee) {
+        warnings.push('토지·건물 공통매입세액 — 건물가액 비율 안분계산 필요');
+      }
     }
   }
 
@@ -610,6 +685,19 @@ export function addDaysISO(dateStr: string, days: number): string {
   if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return '';
   const dt = new Date(parts[0], parts[1] - 1, parts[2]);
   dt.setDate(dt.getDate() + days);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** 양도일이 속하는 달의 말일로부터 2개월 이내 예정신고기한 산출 (소득세법 제69조 / 제105조) */
+export function calculateProvisionalFilingDeadline(soldDate: string): string {
+  if (!soldDate) return '';
+  const parts = soldDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return '';
+  // new Date(year, monthIndex + 3, 0) gives the last day of (month + 2)
+  const dt = new Date(parts[0], parts[1] - 1 + 3, 0);
   const y = dt.getFullYear();
   const m = String(dt.getMonth() + 1).padStart(2, '0');
   const d = String(dt.getDate()).padStart(2, '0');
@@ -715,6 +803,18 @@ export function calculateBidRatio(winningBidAmount: number, appraisalAmount?: nu
   return Math.round((winningBidAmount / appraisalAmount) * 1000) / 10;
 }
 
+/** 공제받는 매입부가세는 원가·필요경비에서 제외하여 이중공제 방지 */
+export function getNetTaxCost(e: Pick<LedgerEntry, 'totalAmount' | 'vatAmount' | 'isVatDeductible'>): number {
+  return e.isVatDeductible && e.vatAmount > 0 ? Math.max(0, e.totalAmount - e.vatAmount) : e.totalAmount;
+}
+
+function isDisposalFinalEntry(e: Pick<LedgerEntry, 'ledgerSection' | 'auctionCategory'>): boolean {
+  return (
+    e.ledgerSection === 'income' &&
+    (e.auctionCategory === '매도대금(양도/매각)' || e.auctionCategory === '임대·매도수입')
+  );
+}
+
 // ===== 직접 세무신고 (홈택스 셀프 기장 요약 엔진) =====
 
 export interface TaxAccountBucket {
@@ -723,6 +823,8 @@ export interface TaxAccountBucket {
   supplyAmount: number;
   vatAmount: number;
   totalAmount: number;
+  /** 세무장부 기입액 (일반/법인: 수입은 공급가액, 비용은 공제부가세 제외 순비용) */
+  taxBookAmount: number;
 }
 
 export interface EvidenceBreakdownRow {
@@ -740,14 +842,18 @@ export interface PropertyTransferSummaryRow {
   caseNumber: string;
   title: string;
   saleTypeLabel: string;
-  acquisitionPrice: number; // 매입/낙찰가 + 취득부대비용
-  capitalRepair: number; // 자본적 지출 (인정)
+  acquisitionPurpose?: 'trading' | 'rental' | 'self_use';
+  acquisitionPrice: number; // 매입/낙찰가 + 취득부대비용 (누적, 공제부가세 제외)
+  capitalRepair: number; // 자본적 지출 (누적, 공제부가세 제외)
+  unqualifiedCapitalRepair: number; // 적격증빙 미비 자본적지출 (주의용)
   nonDeductibleRevenueRepair: number; // 수익적 지출 (개인 양도세 불인정 참고)
   operatingExpense: number; // 이자/관리비 등 보유비용
-  disposalProceeds: number; // 매도대금·계약금 수령
-  rentalAndOtherIncome: number; // 임대료·배당 등 기타수입
+  disposalProceeds: number; // 매도대금·계약금 수령 (공급가액 기준)
+  rentalAndOtherIncome: number; // 임대료·배당 등 기타수입 (임대보증금 제외)
   recognizedCostBasis: number; // acquisitionPrice + capitalRepair
   estimatedTransferGain: number; // disposalProceeds - recognizedCostBasis
+  soldDate?: string; // 매도 잔금일
+  provisionalFilingDeadline?: string; // 토지등 매매차익/양도세 예정신고기한 (양도월 말일 + 2개월)
 }
 
 export interface SelfFilingSummary {
@@ -755,71 +861,109 @@ export interface SelfFilingSummary {
   incomeBuckets: TaxAccountBucket[];
   expenseBuckets: TaxAccountBucket[];
   fixedAssetBuckets: TaxAccountBucket[];
-  totalIncomeSupply: number;
+  totalIncomeSupply: number; // 총수입금액(공급가액, 임대보증금·미완료 선수금 제외)
   totalIncomeVat: number;
-  totalIncome: number;
+  totalIncome: number; // 총수입(부가세 포함, 임대보증금·미완료 선수금 제외)
+  totalLiabilityDeposits: number; // 임대보증금 수령액 (부채, 수익 제외)
+  totalPendingAdvances: number; // 미매도 물건 계약금·중도금 선수금 (부채, 수익 제외)
   totalExpenseSupply: number;
   totalExpenseVat: number;
   totalExpense: number;
+  totalExpenseTaxBook: number; // 당기 필요경비 (공제부가세 제외)
   totalFixedAssetSupply: number;
   totalFixedAssetVat: number;
   totalFixedAsset: number;
-  operatingNetIncome: number; // 총수입 - 당기비용
-  allInNetCashflow: number; // 총수입 - (당기비용 + 고정자산취득)
+  soldPropertyCogs: number; // 당기 매도완료 물건 취득원가+자본적지출 (매출원가)
+  operatingNetIncome: number; // 세무상 순이익 (총수입기장액 - 매출원가 - 당기경비)
+  allInNetCashflow: number; // 전체 현금흐름 (보증금·선수금 포함 유입 - 비용 - 취득)
+  obligationSalesAmount: number; // 복식부기 판정용 매출액 (공급가액, 임대보증금·미완료 선수금 제외)
 
   // 2. 부가가치세 직접 신고 요약
-  vatSalesSupply: number;
-  vatSalesTax: number;
-  vatDeductiblePurchaseSupply: number;
-  vatDeductiblePurchaseTax: number;
-  vatNonDeductiblePurchaseTax: number;
+  vatSalesSupply: number; // 과세 매출 공급가액
+  vatSalesTax: number; // 매출세액
+  vatExemptSalesAmount: number; // 면세 매출액 (과세표준명세 면세수입)
+  vatDeductiblePurchaseSupply: number; // 공제 매입 공급가액
+  vatDeductiblePurchaseTax: number; // 공제 매입세액
+  vatNonDeductiblePurchaseSupply: number; // 불공제 매입 공급가액
+  vatNonDeductiblePurchaseTax: number; // 불공제 매입세액
   estimatedVatPayable: number; // vatSalesTax - vatDeductiblePurchaseTax
 
   // 3. 증빙유형별 집계
   evidenceBreakdown: EvidenceBreakdownRow[];
 
-  // 4. 양도소득세 직접 신고용 물건별 취득가액·필요경비 명세
+  // 4. 양도소득세 / 매매차익 직접 신고용 물건별 취득가액·필요경비 명세
   propertyTransfers: PropertyTransferSummaryRow[];
 }
 
 export function buildSelfFilingSummary(
   entries: LedgerEntry[],
-  cases: AuctionCase[]
+  cases: AuctionCase[],
+  allEntries?: LedgerEntry[],
+  profile?: UserProfile | null
 ): SelfFilingSummary {
+  const cumulativeEntries = allEntries && allEntries.length > 0 ? allEntries : entries;
+  const bType = profile?.businessType || 'general';
+  const isVatTaxpayer = bType === 'general' || bType === 'corporate';
+
   const incomeMap = new Map<string, TaxAccountBucket>();
   const expenseMap = new Map<string, TaxAccountBucket>();
   const fixedAssetMap = new Map<string, TaxAccountBucket>();
   const evidenceMap = new Map<EvidenceType, EvidenceBreakdownRow>();
 
-  const addBucket = (map: Map<string, TaxAccountBucket>, key: string, e: LedgerEntry) => {
+  // Identify cases that completed disposal (매도대금) within the queried entries
+  const soldCaseIdsInPeriod = new Set<string>();
+  const caseFinalSaleDateMap = new Map<string, string>();
+  for (const e of entries) {
+    if (isDisposalFinalEntry(e)) {
+      soldCaseIdsInPeriod.add(e.caseId);
+      const prev = caseFinalSaleDateMap.get(e.caseId);
+      if (!prev || e.transactionDate > prev) {
+        caseFinalSaleDateMap.set(e.caseId, e.transactionDate);
+      }
+    }
+  }
+
+  const addBucket = (
+    map: Map<string, TaxAccountBucket>,
+    key: string,
+    e: LedgerEntry,
+    taxBookAmount: number
+  ) => {
     const prev = map.get(key) || {
       accountName: key,
       count: 0,
       supplyAmount: 0,
       vatAmount: 0,
       totalAmount: 0,
+      taxBookAmount: 0,
     };
     prev.count += 1;
     prev.supplyAmount += e.supplyAmount;
     prev.vatAmount += e.vatAmount;
     prev.totalAmount += e.totalAmount;
+    prev.taxBookAmount += taxBookAmount;
     map.set(key, prev);
   };
 
   let totalIncomeSupply = 0;
   let totalIncomeVat = 0;
   let totalIncome = 0;
+  let totalLiabilityDeposits = 0;
+  let totalPendingAdvances = 0;
   let totalExpenseSupply = 0;
   let totalExpenseVat = 0;
   let totalExpense = 0;
+  let totalExpenseTaxBook = 0;
   let totalFixedAssetSupply = 0;
   let totalFixedAssetVat = 0;
   let totalFixedAsset = 0;
 
   let vatSalesSupply = 0;
   let vatSalesTax = 0;
+  let vatExemptSalesAmount = 0;
   let vatDeductiblePurchaseSupply = 0;
   let vatDeductiblePurchaseTax = 0;
+  let vatNonDeductiblePurchaseSupply = 0;
   let vatNonDeductiblePurchaseTax = 0;
 
   for (const e of entries) {
@@ -837,40 +981,57 @@ export function buildSelfFilingSummary(
     };
 
     if (e.ledgerSection === 'income') {
-      totalIncomeSupply += e.supplyAmount;
-      totalIncomeVat += e.vatAmount;
-      totalIncome += e.totalAmount;
-      addBucket(incomeMap, bucketKey, e);
-      if (e.vatAmount > 0) {
-        vatSalesSupply += e.supplyAmount;
-        vatSalesTax += e.vatAmount;
-      }
       evRow.incomeCount += 1;
       evRow.incomeTotal += e.totalAmount;
+
+      if (isLiabilityDepositCategory(e.auctionCategory)) {
+        // 임대보증금은 부채(예수보증금)이므로 총수입금액 및 부가세 과세표준에서 제외
+        totalLiabilityDeposits += e.totalAmount;
+      } else if (isAdvanceReceiptCategory(e.auctionCategory) && !soldCaseIdsInPeriod.has(e.caseId)) {
+        // 매도 잔금 미완료 계약금·중도금은 선수금(부채)으로 보류
+        totalPendingAdvances += e.totalAmount;
+      } else {
+        const incomeBookAmt = isVatTaxpayer ? e.supplyAmount : e.totalAmount;
+        totalIncomeSupply += e.supplyAmount;
+        totalIncomeVat += e.vatAmount;
+        totalIncome += e.totalAmount;
+        addBucket(incomeMap, bucketKey, e, incomeBookAmt);
+        if (e.vatAmount > 0) {
+          vatSalesSupply += e.supplyAmount;
+          vatSalesTax += e.vatAmount;
+        } else {
+          vatExemptSalesAmount += e.supplyAmount;
+        }
+      }
     } else if (e.ledgerSection === 'expense') {
+      const netCost = getNetTaxCost(e);
       totalExpenseSupply += e.supplyAmount;
       totalExpenseVat += e.vatAmount;
       totalExpense += e.totalAmount;
-      addBucket(expenseMap, bucketKey, e);
+      totalExpenseTaxBook += netCost;
+      addBucket(expenseMap, bucketKey, e, netCost);
       if (e.isVatDeductible && e.vatAmount > 0) {
         vatDeductiblePurchaseSupply += e.supplyAmount;
         vatDeductiblePurchaseTax += e.vatAmount;
         evRow.deductibleVat += e.vatAmount;
       } else if (e.vatAmount > 0) {
+        vatNonDeductiblePurchaseSupply += e.supplyAmount;
         vatNonDeductiblePurchaseTax += e.vatAmount;
       }
       evRow.expenseCount += 1;
       evRow.expenseTotal += e.totalAmount;
     } else {
+      const netCost = getNetTaxCost(e);
       totalFixedAssetSupply += e.supplyAmount;
       totalFixedAssetVat += e.vatAmount;
       totalFixedAsset += e.totalAmount;
-      addBucket(fixedAssetMap, bucketKey, e);
+      addBucket(fixedAssetMap, bucketKey, e, netCost);
       if (e.isVatDeductible && e.vatAmount > 0) {
         vatDeductiblePurchaseSupply += e.supplyAmount;
         vatDeductiblePurchaseTax += e.vatAmount;
         evRow.deductibleVat += e.vatAmount;
       } else if (e.vatAmount > 0) {
+        vatNonDeductiblePurchaseSupply += e.supplyAmount;
         vatNonDeductiblePurchaseTax += e.vatAmount;
       }
       evRow.expenseCount += 1;
@@ -879,35 +1040,83 @@ export function buildSelfFilingSummary(
     evidenceMap.set(e.evidenceType, evRow);
   }
 
+  // Also include prior-period advance receipts for cases sold in this period
+  const periodEntryIds = new Set(entries.map((e) => e.id));
+  for (const e of cumulativeEntries) {
+    if (
+      !periodEntryIds.has(e.id) &&
+      e.ledgerSection === 'income' &&
+      isAdvanceReceiptCategory(e.auctionCategory) &&
+      soldCaseIdsInPeriod.has(e.caseId)
+    ) {
+      const incomeBookAmt = isVatTaxpayer ? e.supplyAmount : e.totalAmount;
+      totalIncomeSupply += e.supplyAmount;
+      totalIncomeVat += e.vatAmount;
+      totalIncome += e.totalAmount;
+      addBucket(incomeMap, '매도대금(전기선수금대체)', e, incomeBookAmt);
+      if (e.vatAmount > 0) {
+        vatSalesSupply += e.supplyAmount;
+        vatSalesTax += e.vatAmount;
+      } else {
+        vatExemptSalesAmount += e.supplyAmount;
+      }
+    }
+  }
+
+  // Compute cumulative cost of goods sold for properties disposed in this period
+  let soldPropertyCogs = 0;
+  for (const caseId of soldCaseIdsInPeriod) {
+    for (const e of cumulativeEntries) {
+      if (e.caseId === caseId && e.ledgerSection === 'fixed_asset') {
+        soldPropertyCogs += getNetTaxCost(e);
+      }
+    }
+  }
+
+  // Active case IDs in the queried period
+  const activeCaseIds = new Set(entries.map((e) => e.caseId));
+
   const propertyTransfers: PropertyTransferSummaryRow[] = cases
+    .filter((c) => activeCaseIds.has(c.id))
     .map((c) => {
-      const cEntries = entries.filter((e) => e.caseId === c.id);
+      // Use cumulativeEntries so cross-year acquisition & capital costs are preserved on sale
+      const cEntries = cumulativeEntries.filter((e) => e.caseId === c.id);
       let acquisitionPrice = 0;
       let capitalRepair = 0;
+      let unqualifiedCapitalRepair = 0;
       let nonDeductibleRevenueRepair = 0;
       let operatingExpense = 0;
       let disposalProceeds = 0;
       let rentalAndOtherIncome = 0;
+      let soldDate: string | undefined = caseFinalSaleDateMap.get(c.id);
 
       for (const e of cEntries) {
         if (e.ledgerSection === 'income') {
-          if (
-            e.auctionCategory === '매도대금(양도/매각)' ||
-            e.auctionCategory === '계약금·중도금 수령' ||
-            e.auctionCategory === '임대·매도수입'
-          ) {
-            disposalProceeds += e.totalAmount;
-          } else {
-            rentalAndOtherIncome += e.totalAmount;
+          if (isLiabilityDepositCategory(e.auctionCategory)) {
+            continue;
           }
-        } else if (e.expenditureNature === 'acquisition') {
-          acquisitionPrice += e.totalAmount;
-        } else if (e.expenditureNature === 'capital') {
-          capitalRepair += e.totalAmount;
-        } else if (e.expenditureNature === 'revenue') {
-          nonDeductibleRevenueRepair += e.totalAmount;
+          if (isDisposalFinalEntry(e) || isAdvanceReceiptCategory(e.auctionCategory)) {
+            disposalProceeds += e.supplyAmount;
+            if (isDisposalFinalEntry(e) && (!soldDate || e.transactionDate > soldDate)) {
+              soldDate = e.transactionDate;
+            }
+          } else {
+            rentalAndOtherIncome += e.supplyAmount;
+          }
         } else {
-          operatingExpense += e.totalAmount;
+          const netCost = getNetTaxCost(e);
+          if (e.expenditureNature === 'acquisition') {
+            acquisitionPrice += netCost;
+          } else if (e.expenditureNature === 'capital') {
+            capitalRepair += netCost;
+            if (!isQualifiedEvidence(e.evidenceType)) {
+              unqualifiedCapitalRepair += netCost;
+            }
+          } else if (e.expenditureNature === 'revenue') {
+            nonDeductibleRevenueRepair += netCost;
+          } else {
+            operatingExpense += netCost;
+          }
         }
       }
 
@@ -917,14 +1126,18 @@ export function buildSelfFilingSummary(
         caseNumber: c.caseNumber,
         title: c.title,
         saleTypeLabel: SALE_TYPE_LABELS[getCaseSaleType(c)],
+        acquisitionPurpose: c.metadata.acquisitionPurpose,
         acquisitionPrice,
         capitalRepair,
+        unqualifiedCapitalRepair,
         nonDeductibleRevenueRepair,
         operatingExpense,
         disposalProceeds,
         rentalAndOtherIncome,
         recognizedCostBasis,
         estimatedTransferGain: disposalProceeds - recognizedCostBasis,
+        soldDate,
+        provisionalFilingDeadline: soldDate ? calculateProvisionalFilingDeadline(soldDate) : undefined,
       };
     })
     .filter(
@@ -937,25 +1150,37 @@ export function buildSelfFilingSummary(
         r.rentalAndOtherIncome > 0
     );
 
+  const recognizedIncomeBase = isVatTaxpayer ? totalIncomeSupply : totalIncome;
+  const operatingNetIncome = recognizedIncomeBase - soldPropertyCogs - totalExpenseTaxBook;
+  const allInNetCashflow =
+    totalIncome + totalLiabilityDeposits + totalPendingAdvances - totalExpense - totalFixedAsset;
+
   return {
-    incomeBuckets: Array.from(incomeMap.values()).sort((a, b) => b.totalAmount - a.totalAmount),
-    expenseBuckets: Array.from(expenseMap.values()).sort((a, b) => b.totalAmount - a.totalAmount),
-    fixedAssetBuckets: Array.from(fixedAssetMap.values()).sort((a, b) => b.totalAmount - a.totalAmount),
+    incomeBuckets: Array.from(incomeMap.values()).sort((a, b) => b.taxBookAmount - a.taxBookAmount),
+    expenseBuckets: Array.from(expenseMap.values()).sort((a, b) => b.taxBookAmount - a.taxBookAmount),
+    fixedAssetBuckets: Array.from(fixedAssetMap.values()).sort((a, b) => b.taxBookAmount - a.taxBookAmount),
     totalIncomeSupply,
     totalIncomeVat,
     totalIncome,
+    totalLiabilityDeposits,
+    totalPendingAdvances,
     totalExpenseSupply,
     totalExpenseVat,
     totalExpense,
+    totalExpenseTaxBook,
     totalFixedAssetSupply,
     totalFixedAssetVat,
     totalFixedAsset,
-    operatingNetIncome: totalIncome - totalExpense,
-    allInNetCashflow: totalIncome - totalExpense - totalFixedAsset,
+    soldPropertyCogs,
+    operatingNetIncome,
+    allInNetCashflow,
+    obligationSalesAmount: totalIncomeSupply,
     vatSalesSupply,
     vatSalesTax,
+    vatExemptSalesAmount,
     vatDeductiblePurchaseSupply,
     vatDeductiblePurchaseTax,
+    vatNonDeductiblePurchaseSupply,
     vatNonDeductiblePurchaseTax,
     estimatedVatPayable: vatSalesTax - vatDeductiblePurchaseTax,
     evidenceBreakdown: Array.from(evidenceMap.values()).sort(
@@ -975,6 +1200,8 @@ export interface BookkeepingObligationAssessment {
   regimeLabel: string;
   reason: string;
   thresholdAmount: number;
+  statutoryThresholdAmount: number;
+  statutoryThresholdLabel: string;
   currentSalesAmount: number;
   isOverThreshold: boolean;
   isCorporate: boolean;
@@ -982,16 +1209,52 @@ export interface BookkeepingObligationAssessment {
 }
 
 export const DOUBLE_ENTRY_GENERAL_SALES_THRESHOLD = 80_000_000;
+export const STATUTORY_RENTAL_DOUBLE_ENTRY_THRESHOLD = 75_000_000;
+export const STATUTORY_TRADING_DOUBLE_ENTRY_THRESHOLD = 300_000_000;
 
 export function evaluateBookkeepingObligation(
   profile: UserProfile | null,
-  totalIncome: number,
-  modeOverride: BookkeepingModeChoice = 'auto'
+  obligationSalesAmount: number,
+  modeOverride: BookkeepingModeChoice = 'auto',
+  cases: AuctionCase[] = []
 ): BookkeepingObligationAssessment {
   const bType = profile?.businessType || 'general';
   const isCorporate = bType === 'corporate' || bType === 'corporate_exempt';
   const isGeneral = bType === 'general';
-  const isOverThreshold = isGeneral && totalIncome >= DOUBLE_ENTRY_GENERAL_SALES_THRESHOLD;
+  const isExemptBiz = bType === 'exempt';
+
+  // Determine whether this business is predominantly real-estate rental vs trading
+  const hasTradingCase = cases.some((c) => c.metadata.acquisitionPurpose === 'trading');
+  const hasRentalCase = cases.some((c) => c.metadata.acquisitionPurpose === 'rental');
+  const isRentalPrimary =
+    (!hasTradingCase && hasRentalCase) ||
+    (!hasTradingCase && Boolean(profile?.businessName && profile.businessName.includes('임대')));
+
+  const statutoryThresholdAmount = isCorporate
+    ? 0
+    : isRentalPrimary
+      ? STATUTORY_RENTAL_DOUBLE_ENTRY_THRESHOLD
+      : STATUTORY_TRADING_DOUBLE_ENTRY_THRESHOLD;
+  const statutoryThresholdLabel = isCorporate
+    ? '법인 무조건 복식부기'
+    : isRentalPrimary
+      ? '부동산임대업 법정 기준 7,500만 원'
+      : '부동산매매업·도소매업 법정 기준 3억 원 (임대 겸업 시 7,500만 원 안분)';
+
+  // General taxpayer uses user-configured 8,000만 원 early-adoption threshold (or 7,500만 원 for rental)
+  const effectiveThreshold = isCorporate
+    ? 0
+    : isRentalPrimary
+      ? STATUTORY_RENTAL_DOUBLE_ENTRY_THRESHOLD
+      : isGeneral
+        ? DOUBLE_ENTRY_GENERAL_SALES_THRESHOLD
+        : statutoryThresholdAmount;
+
+  const isOverThreshold =
+    isCorporate ||
+    ((isGeneral || isExemptBiz || bType === 'simplified') &&
+      effectiveThreshold > 0 &&
+      obligationSalesAmount >= effectiveThreshold);
 
   let autoRegime: BookkeepingRegime = 'simplified';
   let reason = '';
@@ -1001,24 +1264,34 @@ export function evaluateBookkeepingObligation(
     autoRegime = 'double_entry';
     reason = '법인사업자는 매출액 규모와 무관하게 법인세법상 복식부기 의무 대상입니다.';
     guidanceNotes.push('홈택스 법인세 신고 시 표준재무상태표 · 표준손익계산서 · 합계잔액시산표 제출 필수');
-  } else if (isOverThreshold) {
+  } else if (isGeneral && isOverThreshold) {
     autoRegime = 'double_entry';
-    reason = `일반과세자 매출액(${formatKRW(totalIncome)})이 복식부기 기준(8,000만 원) 이상으로 복식부기 의무 대상입니다.`;
-    guidanceNotes.push('복식부기의무자가 간편장부로 신고 시 무기장가산세(산출세액 20%)가 부과될 수 있으므로 복식부기 서식으로 신고하세요.');
-    guidanceNotes.push('홈택스 종합소득세 신고 시 재무상태표 · 손익계산서 · 합계잔액시산표 · 조정계산서 서식을 함께 작성합니다.');
+    reason = `일반과세자 공급가액 기준 매출(${formatKRW(obligationSalesAmount)})이 설정 기준(${formatKRW(effectiveThreshold)}) 이상으로 복식부기 서식을 자동 적용합니다.`;
+    guidanceNotes.push(
+      `소득세법 시행령 제208조 제5항 법정 기준은 직전연도 수입금액 기준 [${statutoryThresholdLabel}]입니다. (임대보증금·미완료 선수금·부가세 제외)`
+    );
+    guidanceNotes.push(
+      '복식부기의무자가 간편장부로 신고 시 무기장가산세(산출세액 20%)가 부과되며, 간편장부 대상자가 복식부기로 기장 신고 시 기장세액공제(20%, 연 100만 원 한도) 혜택을 받을 수 있습니다.'
+    );
+  } else if ((isExemptBiz || bType === 'simplified') && isOverThreshold) {
+    autoRegime = 'double_entry';
+    reason = `${BUSINESS_TYPE_LABELS[bType]} 매출(${formatKRW(obligationSalesAmount)})이 ${statutoryThresholdLabel}을 초과하여 복식부기 서식을 자동 적용합니다.`;
+    guidanceNotes.push('면세사업자도 직전연도 업종별 수입금액 기준(임대업 7,500만 원 등) 초과 시 복식부기 의무가 발생합니다.');
   } else if (isGeneral) {
     autoRegime = 'simplified';
-    const remaining = Math.max(0, DOUBLE_ENTRY_GENERAL_SALES_THRESHOLD - totalIncome);
-    reason = `일반과세자 조회 매출액(${formatKRW(totalIncome)})이 8,000만 원 미만입니다 (기준까지 ${formatKRW(remaining)} 여유).`;
-    guidanceNotes.push('직전연도 매출이 8,000만 원 이상(부동산임대업 등은 7,500만 원 이상)이었다면 올해 매출과 무관하게 복식부기 의무자이므로 위에서 [복식부기 서식]으로 전환하세요.');
+    const remaining = Math.max(0, effectiveThreshold - obligationSalesAmount);
+    reason = `일반과세자 공급가액 매출(${formatKRW(obligationSalesAmount)})이 ${formatKRW(effectiveThreshold)} 미만입니다 (기준까지 ${formatKRW(remaining)} 여유).`;
+    guidanceNotes.push(
+      `법정 복식부기 의무는 직전연도 수입금액(${statutoryThresholdLabel})으로 판정됩니다. 직전연도 기준 초과 시 상단에서 [복식부기 서식]을 선택하세요.`
+    );
   } else if (bType === 'individual') {
     autoRegime = 'simplified';
     reason = '개인(비사업자)은 양도소득세 취득가액·자본적지출 명세 중심으로 관리됩니다.';
-    guidanceNotes.push('반복적 부동산 매매 시 매매사업자(복식부기/간편장부) 해당 여부를 확인하세요.');
+    guidanceNotes.push('반복적 부동산 매매 시 매매사업자 등록 및 복식부기/비교과세(소득세법 제64조) 해당 여부를 확인하세요.');
   } else {
     autoRegime = 'simplified';
-    reason = `${BUSINESS_TYPE_LABELS[bType]} — 기본 간편장부 서식이 적용됩니다 (필요 시 복식부기 서식으로 전환 가능).`;
-    guidanceNotes.push('업종별 복식부기 기준(부동산임대업 7,500만 원 · 도소매/매매업 등 업종별 기준) 초과 시 복식부기 서식을 선택해 출력하세요.');
+    reason = `${BUSINESS_TYPE_LABELS[bType]} — 기본 간편장부 서식이 적용됩니다 (${statutoryThresholdLabel}).`;
+    guidanceNotes.push('간편장부 대상자도 복식부기로 작성·신고하면 기장세액공제(산출세액 20%, 한도 100만 원) 적용이 가능합니다.');
   }
 
   const regime: BookkeepingRegime = modeOverride === 'auto' ? autoRegime : modeOverride;
@@ -1026,7 +1299,7 @@ export function evaluateBookkeepingObligation(
     regime === 'double_entry'
       ? modeOverride === 'double_entry' && autoRegime !== 'double_entry'
         ? '복식부기 서식 (수동 선택)'
-        : '복식부기 의무 대상'
+        : '복식부기 적용 대상'
       : modeOverride === 'simplified' && autoRegime === 'double_entry'
         ? '간편장부 서식 (수동 선택)'
         : '간편장부 대상';
@@ -1035,8 +1308,10 @@ export function evaluateBookkeepingObligation(
     regime,
     regimeLabel,
     reason,
-    thresholdAmount: DOUBLE_ENTRY_GENERAL_SALES_THRESHOLD,
-    currentSalesAmount: totalIncome,
+    thresholdAmount: effectiveThreshold,
+    statutoryThresholdAmount,
+    statutoryThresholdLabel,
+    currentSalesAmount: obligationSalesAmount,
     isOverThreshold,
     isCorporate,
     guidanceNotes,
@@ -1071,7 +1346,7 @@ export interface TrialBalanceRow {
 }
 
 export interface IncomeStatementLine {
-  section: '매출액' | '판매비와관리비' | '영업외수익' | '영업외비용';
+  section: '매출액' | '매출원가' | '판매비와관리비' | '영업외수익' | '영업외비용';
   accountCode: string;
   accountName: string;
   amount: number;
@@ -1093,6 +1368,8 @@ export interface DoubleEntryPackage {
   incomeStatement: {
     lines: IncomeStatementLine[];
     totalRevenue: number;
+    totalCogs: number;
+    grossProfit: number;
     totalOperatingExpense: number;
     operatingProfit: number;
     totalNonOperatingIncome: number;
@@ -1122,16 +1399,37 @@ function resolveSettlementAccount(
   return { code: '103', name: '보통예금', accountClass: '자산' };
 }
 
+function resolveFixedAssetAccount(
+  auctionCase?: AuctionCase
+): { code: string; name: string; accountClass: AccountClass } {
+  if (auctionCase?.assetType === 'vehicle') {
+    return { code: '208', name: '차량운반구', accountClass: '자산' };
+  }
+  if (auctionCase?.assetType === 'movable' || auctionCase?.assetType === 'other') {
+    return { code: '147', name: '상품·동산자산', accountClass: '자산' };
+  }
+  if (auctionCase?.metadata.acquisitionPurpose === 'trading') {
+    return { code: '146', name: '판매용부동산(재고자산)', accountClass: '자산' };
+  }
+  if (auctionCase?.metadata.propertySubtype === 'land') {
+    return { code: '201', name: '토지', accountClass: '자산' };
+  }
+  return { code: '202', name: '건물·부동산', accountClass: '자산' };
+}
+
 function resolvePrimaryAccount(
   entry: LedgerEntry,
-  assetType?: AssetType
+  auctionCase?: AuctionCase
 ): { code: string; name: string; accountClass: AccountClass; isLine?: IncomeStatementLine['section'] } {
   if (entry.ledgerSection === 'income') {
     switch (entry.auctionCategory) {
       case '계약금·중도금 수령':
         return { code: '259', name: '선수금(매도계약금·중도금)', accountClass: '부채' };
+      case '임대보증금 수령':
       case '보증금·간주임대료':
         return { code: '295', name: '임대보증금', accountClass: '부채' };
+      case '간주임대료 정산':
+        return { code: '413', name: '간주임대료수입', accountClass: '수익', isLine: '매출액' };
       case '월세·임대료 수입':
         return { code: '411', name: '임대료수입', accountClass: '수익', isLine: '매출액' };
       case '관리비·공과금 정산수입':
@@ -1150,16 +1448,7 @@ function resolvePrimaryAccount(
   }
 
   if (entry.ledgerSection === 'fixed_asset') {
-    if (assetType === 'vehicle') {
-      return { code: '208', name: '차량운반구(취득원가)', accountClass: '자산' };
-    }
-    if (assetType === 'movable' || assetType === 'other') {
-      return { code: '146', name: '상품·동산자산(취득원가)', accountClass: '자산' };
-    }
-    if (entry.expenditureNature === 'capital') {
-      return { code: '202', name: '건물·부동산(자본적지출)', accountClass: '자산' };
-    }
-    return { code: '202', name: '건물·토지(취득원가)', accountClass: '자산' };
+    return resolveFixedAssetAccount(auctionCase);
   }
 
   switch (entry.auctionCategory) {
@@ -1170,6 +1459,7 @@ function resolvePrimaryAccount(
     case '보유관리·보험':
       return { code: '817', name: '세금과공과·보험·관리비', accountClass: '비용', isLine: '판매비와관리비' };
     case '중개보수':
+    case '취득 중개보수':
       return { code: '831', name: '지급수수료(중개보수)', accountClass: '비용', isLine: '판매비와관리비' };
     case '체납관리비':
       return { code: '821', name: '관리비대납비용', accountClass: '비용', isLine: '판매비와관리비' };
@@ -1180,8 +1470,10 @@ function resolvePrimaryAccount(
 
 export function buildDoubleEntryPackage(
   entries: LedgerEntry[],
-  cases: AuctionCase[]
+  cases: AuctionCase[],
+  allEntries?: LedgerEntry[]
 ): DoubleEntryPackage {
+  const cumulativeEntries = allEntries && allEntries.length > 0 ? allEntries : entries;
   const caseMap = new Map(cases.map((c) => [c.id, c]));
   const sorted = [...entries].sort((a, b) => {
     const d = a.transactionDate.localeCompare(b.transactionDate);
@@ -1197,7 +1489,7 @@ export function buildDoubleEntryPackage(
     isSection?: IncomeStatementLine['section']
   ) => {
     journalLines.push(line);
-    const key = `${line.accountCode}_${line.accountName}`;
+    const key = line.accountCode;
     const prev = tbMap.get(key) || {
       accountCode: line.accountCode,
       accountName: line.accountName,
@@ -1223,13 +1515,21 @@ export function buildDoubleEntryPackage(
     }
   };
 
+  // Track latest disposal entry per case so advance substitution & COGS relief fire once on completion
+  const latestDisposalEntryIdByCase = new Map<string, string>();
+  for (const e of sorted) {
+    if (e.totalAmount > 0 && isDisposalFinalEntry(e)) {
+      latestDisposalEntryIdByCase.set(e.caseId, e.id);
+    }
+  }
+
   for (const e of sorted) {
     if (e.totalAmount <= 0) continue;
     const c = caseMap.get(e.caseId);
     const caseNumber = c?.caseNumber || '-';
     const isIncome = e.ledgerSection === 'income';
     const settle = resolveSettlementAccount(e.paymentMethod, isIncome);
-    const primary = resolvePrimaryAccount(e, c?.assetType);
+    const primary = resolvePrimaryAccount(e, c);
 
     if (isIncome) {
       // 차변: 보통예금/현금/외상매출금(카드) (합계금액)
@@ -1283,6 +1583,95 @@ export function buildDoubleEntryPackage(
           debit: 0,
           credit: e.vatAmount,
         });
+      }
+
+      // 매도 잔금 완료 시: (1) 선수금 매출 대체 + (2) 취득원가·자본적지출 매출원가 대체
+      if (latestDisposalEntryIdByCase.get(e.caseId) === e.id) {
+        const priorAdvances = cumulativeEntries
+          .filter(
+            (x) =>
+              x.caseId === e.caseId &&
+              x.ledgerSection === 'income' &&
+              isAdvanceReceiptCategory(x.auctionCategory) &&
+              x.totalAmount > 0
+          )
+          .reduce(
+            (sum, x) => sum + (x.vatAmount > 0 ? Math.max(0, x.totalAmount - x.vatAmount) : x.totalAmount),
+            0
+          );
+
+        if (priorAdvances > 0) {
+          pushLine({
+            entryId: `${e.id}_adv`,
+            evidenceCode: `${e.evidenceCode}-결산`,
+            transactionDate: e.transactionDate,
+            caseNumber,
+            description: `[매도완료 대체] 계약금·중도금 선수금 매출 인식`,
+            counterpartyName: e.counterpartyName,
+            side: '차변',
+            accountCode: '259',
+            accountName: '선수금(매도계약금·중도금)',
+            accountClass: '부채',
+            debit: priorAdvances,
+            credit: 0,
+          });
+          pushLine(
+            {
+              entryId: `${e.id}_adv`,
+              evidenceCode: `${e.evidenceCode}-결산`,
+              transactionDate: e.transactionDate,
+              caseNumber,
+              description: `[매도완료 대체] 계약금·중도금 선수금 매출 인식`,
+              counterpartyName: e.counterpartyName,
+              side: '대변',
+              accountCode: '401',
+              accountName: '매출(자산매도·양도수익)',
+              accountClass: '수익',
+              debit: 0,
+              credit: priorAdvances,
+            },
+            '매출액'
+          );
+        }
+
+        const assetAccount = resolveFixedAssetAccount(c);
+        const totalAssetCost = cumulativeEntries
+          .filter((x) => x.caseId === e.caseId && x.ledgerSection === 'fixed_asset' && x.totalAmount > 0)
+          .reduce((sum, x) => sum + getNetTaxCost(x), 0);
+
+        if (totalAssetCost > 0) {
+          pushLine(
+            {
+              entryId: `${e.id}_cogs`,
+              evidenceCode: `${e.evidenceCode}-원가`,
+              transactionDate: e.transactionDate,
+              caseNumber,
+              description: `[매도완료 원가대체] ${c?.title || caseNumber} 취득원가·자본적지출`,
+              counterpartyName: e.counterpartyName,
+              side: '차변',
+              accountCode: '451',
+              accountName: '매출원가(매도자산원가)',
+              accountClass: '비용',
+              debit: totalAssetCost,
+              credit: 0,
+            },
+            '매출원가'
+          );
+          pushLine({
+            entryId: `${e.id}_cogs`,
+            evidenceCode: `${e.evidenceCode}-원가`,
+            transactionDate: e.transactionDate,
+            caseNumber,
+            description: `[매도완료 원가대체] ${c?.title || caseNumber} 자산 제거`,
+            counterpartyName: e.counterpartyName,
+            side: '대변',
+            accountCode: assetAccount.code,
+            accountName: assetAccount.name,
+            accountClass: assetAccount.accountClass,
+            debit: 0,
+            credit: totalAssetCost,
+          });
+        }
       }
     } else {
       // 지출 / 고정자산
@@ -1362,10 +1751,14 @@ export function buildDoubleEntryPackage(
   const totalRevenue = isLines
     .filter((l) => l.section === '매출액')
     .reduce((s, l) => s + l.amount, 0);
+  const totalCogs = isLines
+    .filter((l) => l.section === '매출원가')
+    .reduce((s, l) => s + l.amount, 0);
+  const grossProfit = totalRevenue - totalCogs;
   const totalOperatingExpense = isLines
     .filter((l) => l.section === '판매비와관리비')
     .reduce((s, l) => s + l.amount, 0);
-  const operatingProfit = totalRevenue - totalOperatingExpense;
+  const operatingProfit = grossProfit - totalOperatingExpense;
   const totalNonOperatingIncome = isLines
     .filter((l) => l.section === '영업외수익')
     .reduce((s, l) => s + l.amount, 0);
@@ -1404,6 +1797,8 @@ export function buildDoubleEntryPackage(
     incomeStatement: {
       lines: isLines,
       totalRevenue,
+      totalCogs,
+      grossProfit,
       totalOperatingExpense,
       operatingProfit,
       totalNonOperatingIncome,
@@ -1418,6 +1813,7 @@ export function buildDoubleEntryPackage(
     },
   };
 }
+
 
 
 
