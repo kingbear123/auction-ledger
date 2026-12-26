@@ -395,16 +395,22 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <SlidersHorizontal size={15} style={{ color: 'var(--secondary-text)', flexShrink: 0 }} />
-              <strong style={{ fontSize: 13.5 }}>표준재무상태표 기초잔액 · 대출원금 · 자본금 · 직전연도 매출</strong>
-              <span className="tag tag-neutral" style={{ fontSize: 11.5 }}>
-                기초예금 {formatKRW(configDraft.openingCashBank)} · 대출차입 {formatKRW(configDraft.loanBorrowings)} / 상환 {formatKRW(configDraft.loanRepayments)} · 직전매출 {formatKRW(configDraft.priorYearRevenue)}
-              </span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 220px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <SlidersHorizontal size={15} style={{ color: 'var(--secondary-text)', flexShrink: 0 }} />
+                <strong style={{ fontSize: 13.5 }}>표준재무상태표 기초잔액 · 대출원금 · 자본금 · 직전연도 매출</strong>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.45, wordBreak: 'keep-all' }}>
+                기초예금 <strong className="tabular">{formatKRW(configDraft.openingCashBank)}</strong> · 대출차입{' '}
+                <strong className="tabular">{formatKRW(configDraft.loanBorrowings)}</strong> / 상환{' '}
+                <strong className="tabular">{formatKRW(configDraft.loanRepayments)}</strong> · 직전매출{' '}
+                <strong className="tabular">{formatKRW(configDraft.priorYearRevenue)}</strong>
+              </div>
             </div>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
+              style={{ flexShrink: 0 }}
               onClick={() => setShowConfigPanel((v) => !v)}
             >
               {showConfigPanel ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
