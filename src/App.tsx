@@ -1889,16 +1889,16 @@ export function App() {
 
   const pageTitle =
     activeTab === 'inbox'
-      ? '모바일 빠른 전송 · PC 정리함'
+      ? '모바일 전송함'
       : activeTab === 'cases'
         ? selectedCase
           ? `${selectedCase.caseNumber} · ${selectedCase.title}`
-          : '물건 선택 (경매 · 공매 · 일반매매)'
+          : '물건 선택'
         : activeTab === 'ledger'
-          ? '세무 장부 원장 (수입 · 지출 직접기장)'
+          ? '세무 장부 원장'
           : activeTab === 'export'
-            ? '직접 세무신고 · 복식부기/간편장부 서식'
-            : '사업자 · 계정 · Drive 설정';
+            ? '직접 세무신고'
+            : '사업자 · 설정';
 
   return (
     <div className="app-shell">
@@ -1918,7 +1918,7 @@ export function App() {
           />
           <div>
             <div className="brand-title">낙찰장부</div>
-            <div className="brand-sub">셀프 세무기장 · 홈택스 직접신고</div>
+            <div className="brand-sub">셀프 기장 · 홈택스 신고</div>
           </div>
         </div>
 
@@ -2649,19 +2649,6 @@ export function App() {
           <span>사업자</span>
         </button>
       </nav>
-
-      {/* Desktop Floating Quick Capture Button (hidden on mobile where bottom nav has 빠른전송) */}
-      {activeTab !== 'inbox' && (
-        <button
-          type="button"
-          className="fab-capture no-print"
-          onClick={() => openCaptureModal(undefined, 'expense')}
-          aria-label="현장 서류 촬영 및 세무 기장"
-        >
-          <Camera size={18} />
-          <span>증빙 촬영</span>
-        </button>
-      )}
 
       {/* Lazy-Loaded Modals */}
       <Suspense fallback={null}>
