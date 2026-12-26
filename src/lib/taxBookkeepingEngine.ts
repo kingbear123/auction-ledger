@@ -168,6 +168,8 @@ export const BUSINESS_TYPE_LABELS: Record<BusinessType, string> = {
   general: '개인사업자 (일반과세자)',
   simplified: '개인사업자 (간이과세자)',
   exempt: '개인사업자 (면세사업자)',
+  corporate: '법인사업자 (일반과세 · 주식회사 등)',
+  corporate_exempt: '법인사업자 (면세)',
   individual: '개인 (비사업자 · 양도세 대비)',
 };
 
@@ -345,8 +347,10 @@ export function classifyAuctionExpense(
     warnings.push('공용부분 대납 증빙 확인 (세무사 검토 권장)');
   }
 
-  // 3. Revenue expenditure notice for capital gains tax
-  if (expenditureNature === 'revenue') {
+  // 3. Revenue expenditure notice for capital gains tax (not applicable to corporations paying corporate income tax)
+  const isCorporate =
+    userProfile?.businessType === 'corporate' || userProfile?.businessType === 'corporate_exempt';
+  if (expenditureNature === 'revenue' && !isCorporate) {
     warnings.push('수익적 지출 (개인 양도세 필요경비 불인정 주의)');
   }
 
@@ -360,7 +364,9 @@ export function classifyAuctionExpense(
 
   if (ledgerSection !== 'income' && hasVatInvoice && !catDef.vatAlwaysExempt) {
     const isExemptUser =
-      userProfile?.businessType === 'exempt' || userProfile?.businessType === 'individual';
+      userProfile?.businessType === 'exempt' ||
+      userProfile?.businessType === 'corporate_exempt' ||
+      userProfile?.businessType === 'individual';
     const isExemptAsset =
       auctionCase?.taxType === 'exempt' ||
       (auctionCase?.assetType === 'real_estate' &&

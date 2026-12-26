@@ -84,7 +84,7 @@ service cloud.firestore {
           'bizRegNo', 'driveRootFolderId', 'updatedAt'
         ])
         && isValidStr(data.ownerId, 1, 128)
-        && data.businessType in ['general', 'simplified', 'exempt', 'individual']
+        && data.businessType in ['general', 'simplified', 'exempt', 'corporate', 'corporate_exempt', 'individual']
         && isOptionalStr(data, 'businessName', 120)
         && isOptionalStr(data, 'ownerName', 80)
         && isOptionalStr(data, 'bizRegNo', 20)
@@ -105,7 +105,7 @@ service cloud.firestore {
         && isValidStr(data.businessName, 1, 120)
         && isValidStr(data.ownerName, 0, 80)
         && isValidStr(data.bizRegNo, 0, 20)
-        && data.businessType in ['general', 'simplified', 'exempt', 'individual']
+        && data.businessType in ['general', 'simplified', 'exempt', 'corporate', 'corporate_exempt', 'individual']
         && isValidStr(data.memo, 0, 300)
         && isOptionalStr(data, 'driveFolderId', 200)
         && isValidStr(data.createdAt, 10, 40)

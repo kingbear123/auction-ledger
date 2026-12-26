@@ -1,7 +1,13 @@
 export type AssetType = 'real_estate' | 'vehicle' | 'movable' | 'other';
 export type SaleType = 'auction' | 'public_sale';
 export type TaxType = 'taxable' | 'exempt' | 'mixed';
-export type BusinessType = 'general' | 'simplified' | 'exempt' | 'individual';
+export type BusinessType =
+  | 'general'
+  | 'simplified'
+  | 'exempt'
+  | 'corporate'
+  | 'corporate_exempt'
+  | 'individual';
 export type CaseStatus =
   | 'won'
   | 'balance_paid'
