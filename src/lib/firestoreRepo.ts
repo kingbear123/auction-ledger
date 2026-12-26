@@ -258,6 +258,21 @@ export async function fetchAllUserBlobsByDocId(uid: string): Promise<Record<stri
   }
 }
 
+export async function updateDocument(
+  docId: string,
+  patch: Partial<Omit<AuctionDocument, 'id' | 'ownerId' | 'createdAt'>>
+): Promise<void> {
+  try {
+    const clean: Record<string, unknown> = { ...patch };
+    Object.keys(clean).forEach((k) => {
+      if (clean[k] === undefined) delete clean[k];
+    });
+    await updateDoc(doc(db, 'documents', docId), clean);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `documents/${docId}`);
+  }
+}
+
 export async function deleteDocumentAndBlob(docItem: AuctionDocument): Promise<void> {
   try {
     if (docItem.blobId) {

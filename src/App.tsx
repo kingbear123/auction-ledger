@@ -11,6 +11,7 @@ import {
   FileArchive,
   FileSpreadsheet,
   FolderKanban,
+  Inbox,
   LogOut,
   Package,
   Plus,
@@ -45,8 +46,10 @@ import {
   subscribeUserProfile,
   updateAuctionCase,
   updateBusinessEntity,
+  updateDocument,
   updateLedgerEntry,
 } from './lib/firestoreRepo';
+import type { CompressedImageResult } from './lib/koreanOcrParser';
 import {
   ASSET_TYPE_LABELS,
   BUSINESS_TYPE_LABELS,
@@ -91,9 +94,10 @@ import { SmartCaptureModal, type SmartCaptureSavePayload } from './components/Sm
 import { LedgerView } from './components/LedgerView';
 import { TaxExportView } from './components/TaxExportView';
 import { SettingsView } from './components/SettingsView';
+import { InboxView } from './components/InboxView';
 import { ConfirmDriveModal, type DriveConfirmDetails } from './components/ConfirmDriveModal';
 
-type NavTab = 'cases' | 'ledger' | 'export' | 'settings';
+type NavTab = 'inbox' | 'cases' | 'ledger' | 'export' | 'settings';
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -117,6 +121,10 @@ export function App() {
   const [editingCase, setEditingCase] = useState<AuctionCase | null>(null);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captureDefaultCaseId, setCaptureDefaultCaseId] = useState<string | undefined>(undefined);
+  const [captureInboxItem, setCaptureInboxItem] = useState<{
+    docItem: AuctionDocument;
+    dataUrl: string;
+  } | null>(null);
 
   const [previewDoc, setPreviewDoc] = useState<{ title: string; dataUrl: string; driveUrl?: string } | null>(
     null
@@ -544,6 +552,37 @@ export function App() {
     await updateAuctionCase(c.id, { checklist: updated });
   };
 
+  const handleQuickUploadBatch = async (params: {
+    caseId: string;
+    memo: string;
+    photos: Array<{ filename: string; compressed: CompressedImageResult }>;
+  }) => {
+    const current = await ensureSignedIn(false);
+    if (!current || !activeBusiness) {
+      throw new Error('Google 로그인 및 사업자 선택 후 전송할 수 있습니다.');
+    }
+    for (const photo of params.photos) {
+      await createDocumentWithBlob({
+        uid: current.uid,
+        docData: {
+          businessId: activeBusiness.id,
+          caseId: params.caseId || 'inbox',
+          docCategory: 'etc',
+          originalFilename: photo.filename,
+          mimeType: photo.compressed.mimeType,
+          driveFileId: '',
+          driveWebUrl: '',
+          ocrStatus: 'pending',
+          ocrConfidence: 0,
+          ocrSummary: params.memo || '',
+        },
+        imageDataUrl: photo.compressed.dataUrl,
+        imageMimeType: photo.compressed.mimeType,
+        imageByteSize: photo.compressed.byteSize,
+      });
+    }
+  };
+
   const commitCaptureSave = async (
     uid: string,
     business: BusinessEntity,
@@ -575,8 +614,18 @@ export function App() {
       }
     }
 
-    let documentId: string | undefined;
-    if (payload.compressedImage) {
+    let documentId: string | undefined = payload.existingDocumentId;
+    if (payload.existingDocumentId) {
+      await updateDocument(payload.existingDocumentId, {
+        caseId: payload.caseId,
+        docCategory: payload.docCategory,
+        driveFileId: driveResult?.fileId || '',
+        driveWebUrl: driveResult?.webViewLink || '',
+        ocrStatus: payload.ocrStatus,
+        ocrConfidence: payload.ocrConfidence,
+        ocrSummary: payload.ocrSummary,
+      });
+    } else if (payload.compressedImage) {
       const createdDoc = await createDocumentWithBlob({
         uid,
         docData: {
@@ -608,6 +657,7 @@ export function App() {
       });
     }
 
+    setCaptureInboxItem(null);
     setBanner({
       type: 'success',
       text: driveResult
@@ -865,7 +915,13 @@ export function App() {
     return { capital, expense, income, warningCount };
   }, [entries]);
 
+  const pendingInboxDocs = useMemo(
+    () => documents.filter((d) => d.ocrStatus === 'pending'),
+    [documents]
+  );
+
   const openCaptureModal = (caseId?: string) => {
+    setCaptureInboxItem(null);
     setCaptureDefaultCaseId(caseId || selectedCaseId || cases[0]?.id);
     setCaptureOpen(true);
   };
@@ -900,7 +956,7 @@ export function App() {
           allEntries={allEntries}
           onSelectBusiness={(bizId) => {
             setActiveBusinessId(bizId);
-            setActiveTab('cases');
+            setActiveTab(typeof window !== 'undefined' && window.innerWidth <= 768 ? 'inbox' : 'cases');
             setSelectedCaseId(null);
           }}
           onCreateBusiness={handleCreateBusiness}
@@ -918,15 +974,17 @@ export function App() {
   }
 
   const pageTitle =
-    activeTab === 'cases'
-      ? selectedCase
-        ? `${selectedCase.caseNumber} · ${selectedCase.title}`
-        : '경매·공매 낙찰 사건 관리'
-      : activeTab === 'ledger'
-        ? '국세청 간편장부 (자동 기장)'
-        : activeTab === 'export'
-          ? '세무사 전달 패키지 내보내기'
-          : '사업자 세무 · Google Drive 설정';
+    activeTab === 'inbox'
+      ? '모바일 빠른 전송 · PC 정리함'
+      : activeTab === 'cases'
+        ? selectedCase
+          ? `${selectedCase.caseNumber} · ${selectedCase.title}`
+          : '경매·공매 낙찰 사건 관리'
+        : activeTab === 'ledger'
+          ? '국세청 간편장부 (자동 기장)'
+          : activeTab === 'export'
+            ? '세무사 전달 패키지 내보내기'
+            : '사업자 세무 · Google Drive 설정';
 
   return (
     <div className="app-shell">
@@ -993,6 +1051,17 @@ export function App() {
             <FolderKanban size={18} />
             <span>낙찰 사건함</span>
             {cases.length > 0 && <span className="nav-badge-count">{cases.length}</span>}
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'inbox' ? 'active' : ''}`}
+            onClick={() => setActiveTab('inbox')}
+          >
+            <Inbox size={18} />
+            <span>모바일 전송함</span>
+            {pendingInboxDocs.length > 0 && (
+              <span className="nav-badge">{pendingInboxDocs.length}</span>
+            )}
           </button>
           <button
             type="button"
@@ -1147,6 +1216,41 @@ export function App() {
                 <strong>Google Drive 전용 폴더</strong>로 자동 보관할 수 있습니다.
               </div>
             </div>
+          )}
+
+          {/* PC Alert Banner when unbooked mobile photos are waiting */}
+          {user && activeTab !== 'inbox' && pendingInboxDocs.length > 0 && (
+            <div className="alert alert-warning" style={{ alignItems: 'center' }}>
+              <Inbox size={18} style={{ flexShrink: 0 }} />
+              <div style={{ flex: 1 }}>
+                모바일에서 전송해 둔 <strong>미정리 증빙 사진 {pendingInboxDocs.length}건</strong>이 있습니다. PC에서 한 번에 OCR 인식·간편장부 기장을 완료하세요.
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setActiveTab('inbox')}
+              >
+                전송함 열기
+              </button>
+            </div>
+          )}
+
+          {/* Tab 0: Mobile Quick Send & PC Inbox */}
+          {activeTab === 'inbox' && (
+            <InboxView
+              cases={cases}
+              pendingDocs={pendingInboxDocs}
+              onQuickUploadBatch={handleQuickUploadBatch}
+              onProcessInboxDoc={(docItem, dataUrl) => {
+                setCaptureInboxItem({ docItem, dataUrl });
+                setCaptureDefaultCaseId(docItem.caseId !== 'inbox' ? docItem.caseId : cases[0]?.id);
+                setCaptureOpen(true);
+              }}
+              onPreviewDocument={handlePreviewDocument}
+              onDeleteDocument={async (d) => {
+                await deleteDocumentAndBlob(d);
+              }}
+            />
           )}
 
           {/* Tab 1: Auction Cases */}
@@ -1385,8 +1489,16 @@ export function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation (5 Tabs — Quick Send first for mobile fieldwork) */}
       <nav className="mobile-nav" aria-label="모바일 하단 메뉴">
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeTab === 'inbox' ? 'active' : ''}`}
+          onClick={() => setActiveTab('inbox')}
+        >
+          <Camera size={20} />
+          <span>빠른전송{pendingInboxDocs.length > 0 ? `(${pendingInboxDocs.length})` : ''}</span>
+        </button>
         <button
           type="button"
           className={`mobile-nav-btn ${activeTab === 'cases' ? 'active' : ''}`}
@@ -1424,16 +1536,24 @@ export function App() {
         </button>
       </nav>
 
-      {/* Floating Quick Capture Button */}
-      <button
-        type="button"
-        className="fab-capture"
-        onClick={() => openCaptureModal()}
-        aria-label="현장 서류 촬영 및 간편장부 기장"
-      >
-        <Camera size={18} />
-        <span>증빙 촬영</span>
-      </button>
+      {/* Floating Quick Capture Button (hidden when already on Inbox quick-send screen) */}
+      {activeTab !== 'inbox' && (
+        <button
+          type="button"
+          className="fab-capture"
+          onClick={() => {
+            if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+              setActiveTab('inbox');
+            } else {
+              openCaptureModal();
+            }
+          }}
+          aria-label="현장 서류 촬영 및 간편장부 기장"
+        >
+          <Camera size={18} />
+          <span>증빙 촬영</span>
+        </button>
+      )}
 
       {/* Modals */}
       <CaseModal
@@ -1452,7 +1572,11 @@ export function App() {
         existingEntries={entries}
         userProfile={activeTaxProfile}
         defaultCaseId={captureDefaultCaseId}
-        onClose={() => setCaptureOpen(false)}
+        initialInboxItem={captureInboxItem}
+        onClose={() => {
+          setCaptureOpen(false);
+          setCaptureInboxItem(null);
+        }}
         onSave={handleSaveCapture}
       />
 

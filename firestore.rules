@@ -311,6 +311,8 @@ service cloud.firestore {
     match /auction_cases/{caseId} {
       allow get, list: if isResourceOwner();
       allow create: if isRequestOwner()
+        && caseId != 'inbox'
+        && caseId != 'all'
         && optionalBusinessOwned(request.resource.data)
         && isValidAuctionCase(request.resource.data);
       allow update: if isResourceOwner()
@@ -325,11 +327,14 @@ service cloud.firestore {
       allow create: if isRequestOwner()
         && optionalBusinessOwned(request.resource.data)
         && isValidDocument(request.resource.data)
-        && ownsCase(request.resource.data.caseId);
+        && (request.resource.data.caseId == 'inbox' || ownsCase(request.resource.data.caseId));
       allow update: if isResourceOwner()
-        && areImmutableFieldsUnchanged(['ownerId', 'caseId', 'createdAt'])
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt', 'blobId', 'originalFilename', 'mimeType'])
         && optionalBusinessOwned(request.resource.data)
-        && isValidDocument(request.resource.data);
+        && isValidDocument(request.resource.data)
+        && (request.resource.data.caseId == resource.data.caseId
+          || ((resource.data.caseId == 'inbox' || resource.data.ocrStatus == 'pending')
+            && ownsCase(request.resource.data.caseId)));
       allow delete: if isResourceOwner();
     }
 
@@ -337,7 +342,7 @@ service cloud.firestore {
       allow get, list: if isResourceOwner();
       allow create: if isRequestOwner()
         && isValidDocumentBlob(request.resource.data)
-        && ownsCase(request.resource.data.caseId);
+        && (request.resource.data.caseId == 'inbox' || ownsCase(request.resource.data.caseId));
       allow update: if false;
       allow delete: if isResourceOwner();
     }

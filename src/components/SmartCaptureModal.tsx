@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type {
   AuctionCase,
+  AuctionDocument,
   DocCategory,
   EvidenceType,
   ExpenditureNature,
@@ -42,6 +43,7 @@ import {
 import { hasValidAccessToken } from '../services/googleAuth';
 
 export interface SmartCaptureSavePayload {
+  existingDocumentId?: string;
   caseId: string;
   saveToLedger: boolean;
   uploadToDrive: boolean;
@@ -79,6 +81,7 @@ interface SmartCaptureModalProps {
   existingEntries: LedgerEntry[];
   userProfile: UserProfile | null;
   defaultCaseId?: string;
+  initialInboxItem?: { docItem: AuctionDocument; dataUrl: string } | null;
   onClose: () => void;
   onSave: (payload: SmartCaptureSavePayload) => Promise<void>;
 }
@@ -89,6 +92,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
   existingEntries,
   userProfile,
   defaultCaseId,
+  initialInboxItem,
   onClose,
   onSave,
 }) => {
@@ -128,7 +132,11 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setCaseId(defaultCaseId || cases[0]?.id || '');
+    const initialCase =
+      initialInboxItem && initialInboxItem.docItem.caseId !== 'inbox'
+        ? initialInboxItem.docItem.caseId
+        : defaultCaseId || cases[0]?.id || '';
+    setCaseId(initialCase);
     setOriginalBlob(null);
     setOriginalFilename('');
     setCompressed(null);
@@ -153,9 +161,17 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
     setEvidenceType('credit_card');
     setIsVatDeductible(false);
     setWarningFlags([]);
-    setMemo('');
+    setMemo(initialInboxItem?.docItem.ocrSummary || '');
     setError('');
-  }, [open, defaultCaseId, cases]);
+
+    if (initialInboxItem?.dataUrl) {
+      fetch(initialInboxItem.dataUrl)
+        .then((r) => r.blob())
+        .then((blob) => processImageFile(blob, initialInboxItem.docItem.originalFilename))
+        .catch(() => setError('전송함 이미지를 불러오지 못했습니다.'));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, defaultCaseId, initialInboxItem]);
 
   const selectedCase = cases.find((c) => c.id === caseId);
 
@@ -289,6 +305,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
     try {
       const evidenceCode = generateNextEvidenceCode(existingEntries, transactionDate);
       await onSave({
+        existingDocumentId: initialInboxItem?.docItem.id,
         caseId,
         saveToLedger,
         uploadToDrive,
