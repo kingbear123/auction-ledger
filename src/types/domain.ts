@@ -43,6 +43,32 @@ export type ExpenditureNature =
   | 'operating'
   | 'income';
 
+export type TaxAdjustmentDirection = 'addition' | 'deduction';
+export type TaxAdjustmentDisposal = 'outflow' | 'retained' | 'other';
+
+export interface TaxAdjustmentItem {
+  id: string;
+  direction: TaxAdjustmentDirection;
+  subject: string;
+  amount: number;
+  disposal: TaxAdjustmentDisposal;
+  note: string;
+}
+
+export interface BusinessAccountingConfig {
+  priorYearRevenue: number;
+  openingCashBank: number;
+  openingInventory: number;
+  openingRealEstate: number;
+  openingLoans: number;
+  openingDeposits: number;
+  loanBorrowings: number;
+  loanRepayments: number;
+  ownerContributions: number;
+  ownerDrawings: number;
+  taxAdjustments: TaxAdjustmentItem[];
+}
+
 export interface UserProfile {
   ownerId: string;
   businessType: BusinessType;
@@ -50,6 +76,7 @@ export interface UserProfile {
   ownerName: string;
   bizRegNo: string;
   driveRootFolderId?: string;
+  accountingConfig?: BusinessAccountingConfig;
   updatedAt: string;
 }
 
@@ -62,6 +89,7 @@ export interface BusinessEntity {
   businessType: BusinessType;
   memo: string;
   driveFolderId?: string;
+  accountingConfig?: BusinessAccountingConfig;
   createdAt: string;
   updatedAt: string;
 }

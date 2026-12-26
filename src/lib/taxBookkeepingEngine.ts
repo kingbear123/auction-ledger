@@ -1,6 +1,7 @@
 import type {
   AssetType,
   AuctionCase,
+  BusinessAccountingConfig,
   BusinessType,
   CaseStatus,
   ChecklistItem,
@@ -12,6 +13,7 @@ import type {
   ParsedOcrFields,
   PaymentMethod,
   SaleType,
+  TaxAdjustmentItem,
   TaxType,
   UserProfile,
 } from '../types/domain';
@@ -1347,16 +1349,29 @@ export interface TrialBalanceRow {
 
 export interface IncomeStatementLine {
   section: '매출액' | '매출원가' | '판매비와관리비' | '영업외수익' | '영업외비용';
+  ntsCode: string;
   accountCode: string;
   accountName: string;
   amount: number;
 }
 
+export interface CogsSchedule {
+  openingInventory: number;
+  currentInventoryAcquisitions: number;
+  endingInventory: number;
+  otherDisposedAssetCost: number;
+  totalCogs: number;
+}
+
 export interface BalanceSheetLine {
-  section: '자산' | '부채' | '자본(당기변동)';
+  section: '자산' | '부채' | '자본';
+  ntsCode: string;
   accountCode: string;
   accountName: string;
+  openingAmount: number;
+  /** 당기 증감액 (기존 호환용 amount 필드 유지) */
   amount: number;
+  endingAmount: number;
 }
 
 export interface DoubleEntryPackage {
@@ -1367,6 +1382,7 @@ export interface DoubleEntryPackage {
   trialBalance: TrialBalanceRow[];
   incomeStatement: {
     lines: IncomeStatementLine[];
+    cogsSchedule: CogsSchedule;
     totalRevenue: number;
     totalCogs: number;
     grossProfit: number;
@@ -1378,11 +1394,104 @@ export interface DoubleEntryPackage {
   };
   balanceSheet: {
     lines: BalanceSheetLine[];
+    hasOpeningOrFinancingConfig: boolean;
+    totalOpeningAssets: number;
     totalAssetsDelta: number;
+    totalEndingAssets: number;
+    totalOpeningLiabilities: number;
     totalLiabilitiesDelta: number;
+    totalEndingLiabilities: number;
+    totalOpeningEquity: number;
     totalEquityDelta: number;
+    totalEndingEquity: number;
+    isEndingBsBalanced: boolean;
   };
 }
+
+export const DEFAULT_ACCOUNTING_CONFIG: BusinessAccountingConfig = {
+  priorYearRevenue: 0,
+  openingCashBank: 0,
+  openingInventory: 0,
+  openingRealEstate: 0,
+  openingLoans: 0,
+  openingDeposits: 0,
+  loanBorrowings: 0,
+  loanRepayments: 0,
+  ownerContributions: 0,
+  ownerDrawings: 0,
+  taxAdjustments: [],
+};
+
+export function normalizeAccountingConfig(
+  cfg?: Partial<BusinessAccountingConfig> | null
+): BusinessAccountingConfig {
+  const safeNum = (v: unknown): number => {
+    const n = typeof v === 'number' ? v : Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+  };
+  return {
+    priorYearRevenue: safeNum(cfg?.priorYearRevenue),
+    openingCashBank: safeNum(cfg?.openingCashBank),
+    openingInventory: safeNum(cfg?.openingInventory),
+    openingRealEstate: safeNum(cfg?.openingRealEstate),
+    openingLoans: safeNum(cfg?.openingLoans),
+    openingDeposits: safeNum(cfg?.openingDeposits),
+    loanBorrowings: safeNum(cfg?.loanBorrowings),
+    loanRepayments: safeNum(cfg?.loanRepayments),
+    ownerContributions: safeNum(cfg?.ownerContributions),
+    ownerDrawings: safeNum(cfg?.ownerDrawings),
+    taxAdjustments: Array.isArray(cfg?.taxAdjustments)
+      ? cfg.taxAdjustments
+          .filter((a) => a && typeof a.subject === 'string' && a.subject.trim().length > 0)
+          .slice(0, 30)
+          .map((a, idx) => ({
+            id: a.id || `adj-${idx + 1}`,
+            direction: a.direction === 'deduction' ? 'deduction' : 'addition',
+            subject: a.subject.trim().slice(0, 80),
+            amount: safeNum(a.amount),
+            disposal: a.disposal === 'retained' || a.disposal === 'other' ? a.disposal : 'outflow',
+            note: typeof a.note === 'string' ? a.note.trim().slice(0, 160) : '',
+          }))
+      : [],
+  };
+}
+
+const NTS_IS_CODE_MAP: Record<string, string> = {
+  '401': '01',
+  '411': '04',
+  '412': '04',
+  '413': '04',
+  '451': '10',
+  '817': '40',
+  '820': '46',
+  '821': '50',
+  '831': '52',
+  '839': '59',
+  '901': '61',
+  '903': '62',
+  '930': '69',
+  '931': '71',
+};
+
+const NTS_BS_CODE_MAP: Record<string, string> = {
+  '101': '002',
+  '103': '003',
+  '108': '010',
+  '135': '017',
+  '146': '020',
+  '147': '020',
+  '201': '055',
+  '202': '056',
+  '208': '060',
+  '253': '095',
+  '255': '097',
+  '259': '096',
+  '293': '115',
+  '295': '120',
+  '331': '131',
+  '336': '138',
+  '375': '145',
+};
 
 function resolveSettlementAccount(
   paymentMethod: PaymentMethod,
@@ -1471,8 +1580,10 @@ function resolvePrimaryAccount(
 export function buildDoubleEntryPackage(
   entries: LedgerEntry[],
   cases: AuctionCase[],
-  allEntries?: LedgerEntry[]
+  allEntries?: LedgerEntry[],
+  accountingConfig?: Partial<BusinessAccountingConfig> | null
 ): DoubleEntryPackage {
+  const cfg = normalizeAccountingConfig(accountingConfig);
   const cumulativeEntries = allEntries && allEntries.length > 0 ? allEntries : entries;
   const caseMap = new Map(cases.map((c) => [c.id, c]));
   const sorted = [...entries].sort((a, b) => {
@@ -1506,6 +1617,7 @@ export function buildDoubleEntryPackage(
     if (isSection) {
       const isPrev = isMap.get(key) || {
         section: isSection,
+        ntsCode: NTS_IS_CODE_MAP[line.accountCode] || '99',
         accountCode: line.accountCode,
         accountName: line.accountName,
         amount: 0,
@@ -1522,6 +1634,140 @@ export function buildDoubleEntryPackage(
       latestDisposalEntryIdByCase.set(e.caseId, e.id);
     }
   }
+
+  // Record financing & equity flows from accountingConfig (loans, principal repayment, owner capital/drawings)
+  const periodYear =
+    sorted.length > 0 && sorted[0].transactionDate
+      ? sorted[0].transactionDate.slice(0, 4)
+      : String(new Date().getFullYear());
+  const finDateStart = `${periodYear}-01-01`;
+  const finDateEnd = sorted.length > 0 ? sorted[sorted.length - 1].transactionDate : `${periodYear}-12-31`;
+
+  if (cfg.loanBorrowings > 0) {
+    pushLine({
+      entryId: 'fin_loan_borrow',
+      evidenceCode: 'FIN-LOAN-IN',
+      transactionDate: finDateStart,
+      caseNumber: '재무활동',
+      description: '경락잔금대출 · 담보대출 신규 차입 (원금)',
+      counterpartyName: '금융기관(대출실행)',
+      side: '차변',
+      accountCode: '103',
+      accountName: '보통예금',
+      accountClass: '자산',
+      debit: cfg.loanBorrowings,
+      credit: 0,
+    });
+    pushLine({
+      entryId: 'fin_loan_borrow',
+      evidenceCode: 'FIN-LOAN-IN',
+      transactionDate: finDateStart,
+      caseNumber: '재무활동',
+      description: '경락잔금대출 · 담보대출 신규 차입 (원금)',
+      counterpartyName: '금융기관(대출실행)',
+      side: '대변',
+      accountCode: '293',
+      accountName: '장기차입금(경락잔금대출 등)',
+      accountClass: '부채',
+      debit: 0,
+      credit: cfg.loanBorrowings,
+    });
+  }
+
+  if (cfg.loanRepayments > 0) {
+    pushLine({
+      entryId: 'fin_loan_repay',
+      evidenceCode: 'FIN-LOAN-OUT',
+      transactionDate: finDateEnd,
+      caseNumber: '재무활동',
+      description: '경락잔금대출 · 담보대출 원금 상환',
+      counterpartyName: '금융기관(원금상환)',
+      side: '차변',
+      accountCode: '293',
+      accountName: '장기차입금(경락잔금대출 등)',
+      accountClass: '부채',
+      debit: cfg.loanRepayments,
+      credit: 0,
+    });
+    pushLine({
+      entryId: 'fin_loan_repay',
+      evidenceCode: 'FIN-LOAN-OUT',
+      transactionDate: finDateEnd,
+      caseNumber: '재무활동',
+      description: '경락잔금대출 · 담보대출 원금 상환',
+      counterpartyName: '금융기관(원금상환)',
+      side: '대변',
+      accountCode: '103',
+      accountName: '보통예금',
+      accountClass: '자산',
+      debit: 0,
+      credit: cfg.loanRepayments,
+    });
+  }
+
+  if (cfg.ownerContributions > 0) {
+    pushLine({
+      entryId: 'fin_owner_in',
+      evidenceCode: 'FIN-CAP-IN',
+      transactionDate: finDateStart,
+      caseNumber: '자본활동',
+      description: '대표자 사업자금 추가 출자 (자본금 투입)',
+      counterpartyName: '대표자(출자)',
+      side: '차변',
+      accountCode: '103',
+      accountName: '보통예금',
+      accountClass: '자산',
+      debit: cfg.ownerContributions,
+      credit: 0,
+    });
+    pushLine({
+      entryId: 'fin_owner_in',
+      evidenceCode: 'FIN-CAP-IN',
+      transactionDate: finDateStart,
+      caseNumber: '자본활동',
+      description: '대표자 사업자금 추가 출자 (자본금 투입)',
+      counterpartyName: '대표자(출자)',
+      side: '대변',
+      accountCode: '331',
+      accountName: '자본금(기초자본·출자금)',
+      accountClass: '자본',
+      debit: 0,
+      credit: cfg.ownerContributions,
+    });
+  }
+
+  if (cfg.ownerDrawings > 0) {
+    pushLine({
+      entryId: 'fin_owner_draw',
+      evidenceCode: 'FIN-CAP-OUT',
+      transactionDate: finDateEnd,
+      caseNumber: '자본활동',
+      description: '대표자 가사경비 · 생활비 인출금',
+      counterpartyName: '대표자(인출)',
+      side: '차변',
+      accountCode: '336',
+      accountName: '인출금(대표자 가사·생활비)',
+      accountClass: '자본',
+      debit: cfg.ownerDrawings,
+      credit: 0,
+    });
+    pushLine({
+      entryId: 'fin_owner_draw',
+      evidenceCode: 'FIN-CAP-OUT',
+      transactionDate: finDateEnd,
+      caseNumber: '자본활동',
+      description: '대표자 가사경비 · 생활비 인출금',
+      counterpartyName: '대표자(인출)',
+      side: '대변',
+      accountCode: '103',
+      accountName: '보통예금',
+      accountClass: '자산',
+      debit: 0,
+      credit: cfg.ownerDrawings,
+    });
+  }
+
+  let inventoryCogsFrom146 = 0;
 
   for (const e of sorted) {
     if (e.totalAmount <= 0) continue;
@@ -1640,6 +1886,9 @@ export function buildDoubleEntryPackage(
           .reduce((sum, x) => sum + getNetTaxCost(x), 0);
 
         if (totalAssetCost > 0) {
+          if (assetAccount.code === '146') {
+            inventoryCogsFrom146 += totalAssetCost;
+          }
           pushLine(
             {
               entryId: `${e.id}_cogs`,
@@ -1767,26 +2016,134 @@ export function buildDoubleEntryPackage(
     .reduce((s, l) => s + l.amount, 0);
   const netIncome = operatingProfit + totalNonOperatingIncome - totalNonOperatingExpense;
 
-  const bsLines: BalanceSheetLine[] = [];
-  let totalAssetsDelta = 0;
-  let totalLiabilitiesDelta = 0;
+  // NTS 표준손익계산서 매출원가 명세 (기초재고 + 당기매입 - 기말재고 = 매출원가)
+  const invRow146 = tbMap.get('146');
+  const currentInventoryAcquisitions = invRow146?.debitTotal || 0;
+  const endingInventory = cfg.openingInventory + currentInventoryAcquisitions - inventoryCogsFrom146;
+  const otherDisposedAssetCost = Math.max(0, totalCogs - inventoryCogsFrom146);
+  const cogsSchedule: CogsSchedule = {
+    openingInventory: cfg.openingInventory,
+    currentInventoryAcquisitions,
+    endingInventory,
+    otherDisposedAssetCost,
+    totalCogs,
+  };
+
+  // Opening Balance Sheet Seed (guarantees 기초 자산 = 기초 부채 + 기초 자본)
+  const openingMap = new Map<
+    string,
+    { section: '자산' | '부채' | '자본'; accountName: string; openingAmount: number }
+  >();
+  if (cfg.openingCashBank > 0) {
+    openingMap.set('103', { section: '자산', accountName: '보통예금', openingAmount: cfg.openingCashBank });
+  }
+  if (cfg.openingInventory > 0) {
+    openingMap.set('146', {
+      section: '자산',
+      accountName: '판매용부동산(재고자산)',
+      openingAmount: cfg.openingInventory,
+    });
+  }
+  if (cfg.openingRealEstate > 0) {
+    openingMap.set('202', { section: '자산', accountName: '건물·부동산', openingAmount: cfg.openingRealEstate });
+  }
+  if (cfg.openingLoans > 0) {
+    openingMap.set('293', {
+      section: '부채',
+      accountName: '장기차입금(경락잔금대출 등)',
+      openingAmount: cfg.openingLoans,
+    });
+  }
+  if (cfg.openingDeposits > 0) {
+    openingMap.set('295', { section: '부채', accountName: '임대보증금', openingAmount: cfg.openingDeposits });
+  }
+
+  const totalOpeningAssets = cfg.openingCashBank + cfg.openingInventory + cfg.openingRealEstate;
+  const totalOpeningLiabilities = cfg.openingLoans + cfg.openingDeposits;
+  const openingCapital = totalOpeningAssets - totalOpeningLiabilities;
+  if (openingCapital !== 0 || cfg.ownerContributions > 0) {
+    openingMap.set('331', {
+      section: '자본',
+      accountName: '자본금(기초자본·출자금)',
+      openingAmount: openingCapital,
+    });
+  }
+
+  const bsMap = new Map<string, BalanceSheetLine>();
+  for (const [code, seed] of openingMap.entries()) {
+    bsMap.set(code, {
+      section: seed.section,
+      ntsCode: NTS_BS_CODE_MAP[code] || '999',
+      accountCode: code,
+      accountName: seed.accountName,
+      openingAmount: seed.openingAmount,
+      amount: 0,
+      endingAmount: seed.openingAmount,
+    });
+  }
+
   for (const row of trialBalance) {
-    if (row.accountClass === '자산') {
-      const amt = row.debitTotal - row.creditTotal;
-      bsLines.push({ section: '자산', accountCode: row.accountCode, accountName: row.accountName, amount: amt });
-      totalAssetsDelta += amt;
-    } else if (row.accountClass === '부채') {
-      const amt = row.creditTotal - row.debitTotal;
-      bsLines.push({ section: '부채', accountCode: row.accountCode, accountName: row.accountName, amount: amt });
-      totalLiabilitiesDelta += amt;
+    if (row.accountClass !== '자산' && row.accountClass !== '부채' && row.accountClass !== '자본') {
+      continue;
+    }
+    const delta =
+      row.accountClass === '자산'
+        ? row.debitTotal - row.creditTotal
+        : row.creditTotal - row.debitTotal;
+    const existing = bsMap.get(row.accountCode);
+    if (existing) {
+      existing.amount = delta;
+      existing.endingAmount = existing.openingAmount + delta;
+    } else {
+      bsMap.set(row.accountCode, {
+        section: row.accountClass,
+        ntsCode: NTS_BS_CODE_MAP[row.accountCode] || '999',
+        accountCode: row.accountCode,
+        accountName: row.accountName,
+        openingAmount: 0,
+        amount: delta,
+        endingAmount: delta,
+      });
     }
   }
-  bsLines.push({
-    section: '자본(당기변동)',
+
+  // 당기순이익 (미처분이익잉여금)
+  bsMap.set('375', {
+    section: '자본',
+    ntsCode: NTS_BS_CODE_MAP['375'],
     accountCode: '375',
-    accountName: '당기순이익(미처분이익잉여금 증감)',
+    accountName: '당기순이익(미처분이익잉여금)',
+    openingAmount: 0,
     amount: netIncome,
+    endingAmount: netIncome,
   });
+
+  const sectionOrder: Record<BalanceSheetLine['section'], number> = { 자산: 1, 부채: 2, 자본: 3 };
+  const bsLines = Array.from(bsMap.values()).sort((a, b) => {
+    const s = sectionOrder[a.section] - sectionOrder[b.section];
+    return s !== 0 ? s : a.accountCode.localeCompare(b.accountCode);
+  });
+
+  const sumSection = (sec: BalanceSheetLine['section'], key: 'openingAmount' | 'amount' | 'endingAmount') =>
+    bsLines.filter((l) => l.section === sec).reduce((sum, l) => sum + l[key], 0);
+
+  const calcOpeningAssets = sumSection('자산', 'openingAmount');
+  const totalAssetsDelta = sumSection('자산', 'amount');
+  const totalEndingAssets = sumSection('자산', 'endingAmount');
+  const calcOpeningLiabilities = sumSection('부채', 'openingAmount');
+  const totalLiabilitiesDelta = sumSection('부채', 'amount');
+  const totalEndingLiabilities = sumSection('부채', 'endingAmount');
+  const totalOpeningEquity = sumSection('자본', 'openingAmount');
+  const totalEquityDelta = sumSection('자본', 'amount');
+  const totalEndingEquity = sumSection('자본', 'endingAmount');
+
+  const hasOpeningOrFinancingConfig =
+    totalOpeningAssets > 0 ||
+    totalOpeningLiabilities > 0 ||
+    cfg.loanBorrowings > 0 ||
+    cfg.loanRepayments > 0 ||
+    cfg.ownerContributions > 0 ||
+    cfg.ownerDrawings > 0;
 
   return {
     journalLines,
@@ -1796,6 +2153,7 @@ export function buildDoubleEntryPackage(
     trialBalance,
     incomeStatement: {
       lines: isLines,
+      cogsSchedule,
       totalRevenue,
       totalCogs,
       grossProfit,
@@ -1807,12 +2165,387 @@ export function buildDoubleEntryPackage(
     },
     balanceSheet: {
       lines: bsLines,
+      hasOpeningOrFinancingConfig,
+      totalOpeningAssets: calcOpeningAssets,
       totalAssetsDelta,
+      totalEndingAssets,
+      totalOpeningLiabilities: calcOpeningLiabilities,
       totalLiabilitiesDelta,
-      totalEquityDelta: netIncome,
+      totalEndingLiabilities,
+      totalOpeningEquity,
+      totalEquityDelta,
+      totalEndingEquity,
+      isEndingBsBalanced: Math.round(totalEndingAssets) === Math.round(totalEndingLiabilities + totalEndingEquity),
     },
   };
 }
+
+// ===== 국세청 복식부기 필수 세무조정 서식 (별지 47호 · 별지 52호 · 자기/외부조정 · 소득세법 64조 비교과세) =====
+
+export const EXTERNAL_ADJUSTMENT_TRADING_THRESHOLD = 600_000_000;
+export const EXTERNAL_ADJUSTMENT_RENTAL_THRESHOLD = 150_000_000;
+
+export type TaxAdjustmentRegime = 'self_adjustment' | 'external_adjustment' | 'corporate_adjustment';
+
+export interface TaxAdjustmentRegimeAssessment {
+  regime: TaxAdjustmentRegime;
+  badgeLabel: string;
+  canSelfFileDirectly: boolean;
+  basisRevenue: number;
+  isPriorYearBasis: boolean;
+  thresholdAmount: number;
+  industryGroupLabel: string;
+  explanation: string;
+}
+
+export interface SuggestedTaxAdjustment {
+  id: string;
+  entryId: string;
+  evidenceCode: string;
+  subject: string;
+  amount: number;
+  reason: string;
+}
+
+export interface Form47Summary {
+  bookNetIncome: number;
+  additions: TaxAdjustmentItem[];
+  deductions: TaxAdjustmentItem[];
+  totalAdditions: number;
+  totalDeductions: number;
+  adjustedTaxableIncome: number;
+  autoSuggestions: SuggestedTaxAdjustment[];
+}
+
+export interface Form52ReconcilingItem {
+  label: string;
+  amount: number;
+  note: string;
+}
+
+export interface Form52Summary {
+  vatTaxableSupply: number;
+  vatExemptGoodsSupply: number;
+  vatReportedTotal: number;
+  reconcilingItems: Form52ReconcilingItem[];
+  totalReconcilingAdjustment: number;
+  adjustedGrossRevenue: number;
+  ledgerGrossIncome: number;
+  reconciliationDiff: number;
+  isReconciled: boolean;
+  excludedLiabilityDeposits: number;
+  excludedPendingAdvances: number;
+}
+
+export interface Section64PropertyRow {
+  caseId: string;
+  caseNumber: string;
+  title: string;
+  isHousing: boolean;
+  acquisitionDate: string;
+  soldDate: string;
+  holdingDays: number;
+  holdingBandLabel: string;
+  transferGain: number;
+  appliedCapitalGainsRate: number;
+  capitalGainsTaxOnProperty: number;
+}
+
+export interface Section64ComparisonSummary {
+  applicable: boolean;
+  adjustedBusinessIncome: number;
+  basicDeductionAssumed: number;
+  progressiveTaxBase: number;
+  progressiveIncomeTax: number;
+  soldPropertyRows: Section64PropertyRow[];
+  totalSoldPropertyGain: number;
+  comparativeMethodTax: number;
+  finalEstimatedTax: number;
+  extraTaxFromSection64: number;
+  isSection64Triggered: boolean;
+  advisoryNote: string;
+}
+
+export interface NtsTaxAdjustmentFormsPackage {
+  regimeAssessment: TaxAdjustmentRegimeAssessment;
+  form47: Form47Summary;
+  form52: Form52Summary;
+  section64: Section64ComparisonSummary;
+}
+
+/** 2025~2026 종합소득세 기본세율 누진세액 산출 (소득세법 제55조) */
+export function calculateProgressiveIncomeTax(taxableBase: number): number {
+  const base = Math.max(0, Math.round(taxableBase));
+  if (base <= 14_000_000) return Math.round(base * 0.06);
+  if (base <= 50_000_000) return Math.round(base * 0.15 - 1_260_000);
+  if (base <= 88_000_000) return Math.round(base * 0.24 - 5_760_000);
+  if (base <= 150_000_000) return Math.round(base * 0.35 - 15_440_000);
+  if (base <= 300_000_000) return Math.round(base * 0.38 - 19_940_000);
+  if (base <= 500_000_000) return Math.round(base * 0.40 - 25_940_000);
+  if (base <= 1_000_000_000) return Math.round(base * 0.42 - 35_940_000);
+  return Math.round(base * 0.45 - 65_940_000);
+}
+
+function diffDaysISO(startDate?: string, endDate?: string): number {
+  if (!startDate || !endDate) return 0;
+  const s = startDate.split('-').map(Number);
+  const e = endDate.split('-').map(Number);
+  if (s.length !== 3 || e.length !== 3 || s.some((n) => !Number.isFinite(n)) || e.some((n) => !Number.isFinite(n))) {
+    return 0;
+  }
+  const sd = new Date(s[0], s[1] - 1, s[2]);
+  const ed = new Date(e[0], e[1] - 1, e[2]);
+  return Math.max(0, Math.round((ed.getTime() - sd.getTime()) / 86_400_000));
+}
+
+export function buildNtsTaxAdjustmentForms(params: {
+  selfSummary: SelfFilingSummary;
+  doubleEntry: DoubleEntryPackage;
+  profile: UserProfile | null;
+  cases: AuctionCase[];
+  entries: LedgerEntry[];
+  accountingConfig?: Partial<BusinessAccountingConfig> | null;
+}): NtsTaxAdjustmentFormsPackage {
+  const { selfSummary, doubleEntry, profile, cases, entries } = params;
+  const cfg = normalizeAccountingConfig(params.accountingConfig ?? profile?.accountingConfig);
+
+  const bType = profile?.businessType || 'general';
+  const isCorporate = bType === 'corporate' || bType === 'corporate_exempt';
+  const hasTradingCase = cases.some((c) => c.metadata.acquisitionPurpose === 'trading');
+  const hasRentalCase = cases.some((c) => c.metadata.acquisitionPurpose === 'rental');
+  const isRentalPrimary =
+    (!hasTradingCase && hasRentalCase) ||
+    (!hasTradingCase && Boolean(profile?.businessName && profile.businessName.includes('임대')));
+
+  const thresholdAmount = isCorporate
+    ? 0
+    : isRentalPrimary
+      ? EXTERNAL_ADJUSTMENT_RENTAL_THRESHOLD
+      : EXTERNAL_ADJUSTMENT_TRADING_THRESHOLD;
+  const industryGroupLabel = isCorporate
+    ? '법인사업자 (법인세 신고)'
+    : isRentalPrimary
+      ? '부동산임대업 · 서비스업 (외부조정 기준 1.5억 원)'
+      : '부동산매매업 · 도소매업 (외부조정 기준 6억 원)';
+
+  const isPriorYearBasis = cfg.priorYearRevenue > 0;
+  const basisRevenue = isPriorYearBasis ? cfg.priorYearRevenue : selfSummary.obligationSalesAmount;
+
+  let regimeAssessment: TaxAdjustmentRegimeAssessment;
+  if (isCorporate) {
+    regimeAssessment = {
+      regime: 'corporate_adjustment',
+      badgeLabel: '법인 세무조정 대상 (법인세)',
+      canSelfFileDirectly: false,
+      basisRevenue,
+      isPriorYearBasis,
+      thresholdAmount: 0,
+      industryGroupLabel,
+      explanation:
+        '법인사업자는 법인세 신고 시 표준재무제표·세무조정계산서(별지 15호·17호 등) 제출이 필수이며, 외부조정 요건 해당 시 세무사 확인을 받아 신고합니다.',
+    };
+  } else if (basisRevenue >= thresholdAmount) {
+    regimeAssessment = {
+      regime: 'external_adjustment',
+      badgeLabel: '외부조정 대상 (A유형 · 세무사 조정 필수)',
+      canSelfFileDirectly: false,
+      basisRevenue,
+      isPriorYearBasis,
+      thresholdAmount,
+      industryGroupLabel,
+      explanation: `${isPriorYearBasis ? '직전연도' : '당기(사전예측)'} 수입금액(${formatKRW(basisRevenue)})이 ${industryGroupLabel} 기준 이상입니다. 세무사가 작성한 외부조정계산서를 첨부하지 않으면 무신고가산세(20%)가 부과될 수 있으므로 본 서식을 세무사에게 전달해 조정·신고하세요.`,
+    };
+  } else {
+    regimeAssessment = {
+      regime: 'self_adjustment',
+      badgeLabel: '자기조정 가능 (B유형 · 홈택스 직접신고 가능)',
+      canSelfFileDirectly: true,
+      basisRevenue,
+      isPriorYearBasis,
+      thresholdAmount,
+      industryGroupLabel,
+      explanation: `${isPriorYearBasis ? '직전연도' : '당기(사전예측)'} 수입금액(${formatKRW(basisRevenue)})이 외부조정 기준(${formatKRW(thresholdAmount)}) 미만입니다. 세무사 없이 본인의 표준재무제표·소득금액조정합계표(별지 47호)·조정후 총수입금액명세서(별지 52호)로 홈택스 직접 신고가 가능합니다.`,
+    };
+  }
+
+  // ===== 별지 제47호서식: 소득금액조정합계표 =====
+  const additions = cfg.taxAdjustments.filter((a) => a.direction === 'addition');
+  const deductions = cfg.taxAdjustments.filter((a) => a.direction === 'deduction');
+  const totalAdditions = additions.reduce((s, a) => s + a.amount, 0);
+  const totalDeductions = deductions.reduce((s, a) => s + a.amount, 0);
+  const bookNetIncome = doubleEntry.incomeStatement.netIncome;
+  const adjustedTaxableIncome = bookNetIncome + totalAdditions - totalDeductions;
+
+  const existingSubjects = new Set(cfg.taxAdjustments.map((a) => a.subject));
+  const autoSuggestions: SuggestedTaxAdjustment[] = [];
+  for (const e of entries) {
+    if (e.ledgerSection === 'income' || e.totalAmount <= 0) continue;
+    const hasUnqualifiedWarning = e.warningFlags.some(
+      (w) => w.includes('비적격증빙') || w.includes('간이영수증') || w.includes('불인정')
+    );
+    if (!hasUnqualifiedWarning) continue;
+    const subject = `[검토] ${e.evidenceCode} ${e.auctionCategory} (${e.counterpartyName || e.description.slice(0, 14)})`;
+    if (existingSubjects.has(subject)) continue;
+    autoSuggestions.push({
+      id: `sug-${e.id}`,
+      entryId: e.id,
+      evidenceCode: e.evidenceCode,
+      subject,
+      amount: getNetTaxCost(e),
+      reason: e.warningFlags[0] || '세무조정 필요경비 불산입 여부 검토 대상',
+    });
+  }
+
+  const form47: Form47Summary = {
+    bookNetIncome,
+    additions,
+    deductions,
+    totalAdditions,
+    totalDeductions,
+    adjustedTaxableIncome,
+    autoSuggestions: autoSuggestions.slice(0, 8),
+  };
+
+  // ===== 별지 제52호서식(2): 조정후 총수입금액 명세서 =====
+  // 장부상 매출액(401,411,412,413) + 영업외수익(901,903,930) = 장부상 총수입금액
+  // 부가세 신고 매출 = 과세 공급가액 + 면세 재화·용역 공급가액 (영업외수익 이자·환급가산금 등은 부가세 비대상)
+  const nonOperatingIncome = doubleEntry.incomeStatement.totalNonOperatingIncome;
+  const vatTaxableSupply = selfSummary.vatSalesSupply;
+  const vatExemptGoodsSupply = Math.max(0, selfSummary.vatExemptSalesAmount - nonOperatingIncome);
+  const vatReportedTotal = vatTaxableSupply + vatExemptGoodsSupply;
+
+  const reconcilingItems: Form52ReconcilingItem[] = [];
+  if (nonOperatingIncome !== 0) {
+    reconcilingItems.push({
+      label: '부가세 과세대상 제외 영업외수익 (이자·환급가산금·배당·위약금 등)',
+      amount: nonOperatingIncome,
+      note: '부가세 신고서에는 포함되지 않으나 종합소득세 총수입금액(영업외수익)에 가산',
+    });
+  }
+  const ledgerGrossIncome = doubleEntry.incomeStatement.totalRevenue + nonOperatingIncome;
+  const residualDiff = ledgerGrossIncome - (vatReportedTotal + nonOperatingIncome);
+  if (residualDiff !== 0) {
+    reconcilingItems.push({
+      label: '기타 수입금액 시기·공급가액 차이 조정',
+      amount: residualDiff,
+      note: '전기 선수금 대체 또는 부가세/소득세 귀속시기 차이 조정분',
+    });
+  }
+
+  const totalReconcilingAdjustment = reconcilingItems.reduce((s, r) => s + r.amount, 0);
+  const adjustedGrossRevenue = vatReportedTotal + totalReconcilingAdjustment;
+  const reconciliationDiff = adjustedGrossRevenue - ledgerGrossIncome;
+
+  const form52: Form52Summary = {
+    vatTaxableSupply,
+    vatExemptGoodsSupply,
+    vatReportedTotal,
+    reconcilingItems,
+    totalReconcilingAdjustment,
+    adjustedGrossRevenue,
+    ledgerGrossIncome,
+    reconciliationDiff,
+    isReconciled: Math.round(reconciliationDiff) === 0,
+    excludedLiabilityDeposits: selfSummary.totalLiabilityDeposits,
+    excludedPendingAdvances: selfSummary.totalPendingAdvances,
+  };
+
+  // ===== 소득세법 제64조: 부동산매매사업자 비교과세 참고 계산서 =====
+  const caseMap = new Map(cases.map((c) => [c.id, c]));
+  const soldPropertyRows: Section64PropertyRow[] = [];
+
+  for (const pt of selfSummary.propertyTransfers) {
+    if (pt.disposalProceeds <= 0) continue;
+    const c = caseMap.get(pt.caseId);
+    if (!c || c.assetType !== 'real_estate') continue;
+    const subtype = c.metadata.propertySubtype;
+    const isHousing = subtype === 'apartment' || subtype === 'villa';
+    const acquisitionDate = c.balanceDueDate || c.bidDate || '';
+    const soldDate = pt.soldDate || '';
+    const holdingDays = diffDaysISO(acquisitionDate, soldDate);
+
+    let appliedCapitalGainsRate = 0;
+    let holdingBandLabel = '2년 이상 보유 (기본세율 적용)';
+    if (holdingDays > 0 && holdingDays < 365) {
+      appliedCapitalGainsRate = isHousing ? 0.7 : 0.5;
+      holdingBandLabel = isHousing ? '주택 1년 미만 단기매매 (70%)' : '비주택 1년 미만 단기매매 (50%)';
+    } else if (holdingDays >= 365 && holdingDays < 730) {
+      appliedCapitalGainsRate = isHousing ? 0.6 : 0.4;
+      holdingBandLabel = isHousing ? '주택 1~2년 미만 단기매매 (60%)' : '비주택 1~2년 미만 단기매매 (40%)';
+    }
+
+    const gain = Math.max(0, pt.estimatedTransferGain);
+    const gainAfterBasicDeduction = Math.max(0, gain - 2_500_000);
+    const capitalGainsTaxOnProperty =
+      appliedCapitalGainsRate > 0
+        ? Math.round(gainAfterBasicDeduction * appliedCapitalGainsRate)
+        : calculateProgressiveIncomeTax(gainAfterBasicDeduction);
+
+    soldPropertyRows.push({
+      caseId: pt.caseId,
+      caseNumber: pt.caseNumber,
+      title: pt.title,
+      isHousing,
+      acquisitionDate,
+      soldDate,
+      holdingDays,
+      holdingBandLabel,
+      transferGain: pt.estimatedTransferGain,
+      appliedCapitalGainsRate,
+      capitalGainsTaxOnProperty,
+    });
+  }
+
+  const basicDeductionAssumed = 1_500_000; // 본인 기본공제 150만 원 참고
+  const progressiveTaxBase = Math.max(0, adjustedTaxableIncome - basicDeductionAssumed);
+  const progressiveIncomeTax = calculateProgressiveIncomeTax(progressiveTaxBase);
+
+  const totalSoldPropertyGain = soldPropertyRows.reduce((s, r) => s + Math.max(0, r.transferGain), 0);
+  const totalCapitalGainsTaxOnSold = soldPropertyRows.reduce((s, r) => s + r.capitalGainsTaxOnProperty, 0);
+  const otherBusinessIncome = Math.max(0, adjustedTaxableIncome - totalSoldPropertyGain - basicDeductionAssumed);
+  const comparativeMethodTax =
+    soldPropertyRows.length > 0
+      ? totalCapitalGainsTaxOnSold + calculateProgressiveIncomeTax(otherBusinessIncome)
+      : progressiveIncomeTax;
+
+  const applicable = !isCorporate && bType !== 'individual' && soldPropertyRows.length > 0;
+  const finalEstimatedTax = applicable
+    ? Math.max(progressiveIncomeTax, comparativeMethodTax)
+    : progressiveIncomeTax;
+  const extraTaxFromSection64 = applicable ? Math.max(0, comparativeMethodTax - progressiveIncomeTax) : 0;
+  const isSection64Triggered = applicable && comparativeMethodTax > progressiveIncomeTax;
+
+  const advisoryNote = !applicable
+    ? isCorporate
+      ? '법인사업자는 소득세법 제64조 비교과세가 아닌 법인세법상 토지 등 양도소득 추가과세(주택 20% 등) 여부를 검토합니다.'
+      : '당기 매도 완료된 부동산 물건이 없어 비교과세(소득세법 제64조) 해당 항목이 없습니다.'
+    : isSection64Triggered
+      ? `단기 보유 주택·부동산 매매차익에 대해 양도소득세율(단기 50~70%) 적용 세액이 일반 종합소득세 누진세액보다 ${formatKRW(extraTaxFromSection64)} 더 커서 비교과세가 적용될 수 있습니다. 매도 전 보유기간(1년·2년 경과 여부)과 예정신고 납부세액을 반드시 점검하세요.`
+      : '일반 종합소득세 누진세율 산출세액이 양도세율 비교세액 이상이므로 기본 종합소득세율 체계가 적용됩니다.';
+
+  const section64: Section64ComparisonSummary = {
+    applicable,
+    adjustedBusinessIncome: adjustedTaxableIncome,
+    basicDeductionAssumed,
+    progressiveTaxBase,
+    progressiveIncomeTax,
+    soldPropertyRows,
+    totalSoldPropertyGain,
+    comparativeMethodTax,
+    finalEstimatedTax,
+    extraTaxFromSection64,
+    isSection64Triggered,
+    advisoryNote,
+  };
+
+  return {
+    regimeAssessment,
+    form47,
+    form52,
+    section64,
+  };
+}
+
 
 
 

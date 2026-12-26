@@ -90,6 +90,19 @@ export function buildVirtualDemoDataset(ownerId = 'demo-user'): DemoDatasetBundl
     bizRegNo: '214-23-54910',
     businessType: 'general',
     memo: '경매·공매·일반매매 부동산매매사업자 (연 매출 8천만원 초과 → 복식부기·매출원가 자동 기장)',
+    accountingConfig: {
+      priorYearRevenue: 320_000_000,
+      openingCashBank: 220_000_000,
+      openingInventory: 0,
+      openingRealEstate: 0,
+      openingLoans: 0,
+      openingDeposits: 0,
+      loanBorrowings: 640_000_000,
+      loanRepayments: 300_000_000,
+      ownerContributions: 50_000_000,
+      ownerDrawings: 24_000_000,
+      taxAdjustments: [],
+    },
     createdAt: `${y}-01-05T09:00:00.000Z`,
     updatedAt: now,
   };
@@ -102,6 +115,19 @@ export function buildVirtualDemoDataset(ownerId = 'demo-user'): DemoDatasetBundl
     bizRegNo: '108-24-77312',
     businessType: 'exempt',
     memo: '주거용 오피스텔 소규모 주택임대사업 (면세사업자 · 간편장부 대상 비교용)',
+    accountingConfig: {
+      priorYearRevenue: 12_000_000,
+      openingCashBank: 35_000_000,
+      openingInventory: 0,
+      openingRealEstate: 145_000_000,
+      openingLoans: 90_000_000,
+      openingDeposits: 10_000_000,
+      loanBorrowings: 0,
+      loanRepayments: 0,
+      ownerContributions: 0,
+      ownerDrawings: 0,
+      taxAdjustments: [],
+    },
     createdAt: `${y}-01-10T09:00:00.000Z`,
     updatedAt: now,
   };
@@ -112,6 +138,7 @@ export function buildVirtualDemoDataset(ownerId = 'demo-user'): DemoDatasetBundl
     businessName: biz1.businessName,
     ownerName: biz1.ownerName,
     bizRegNo: biz1.bizRegNo,
+    accountingConfig: biz1.accountingConfig,
     updatedAt: now,
   };
 

@@ -447,6 +447,7 @@ export function App() {
       ownerName: activeBusiness.ownerName,
       bizRegNo: activeBusiness.bizRegNo,
       driveRootFolderId: profile?.driveRootFolderId || '',
+      accountingConfig: activeBusiness.accountingConfig,
       updatedAt: activeBusiness.updatedAt,
     };
   }, [activeBusiness, profile]);
@@ -2573,6 +2574,13 @@ export function App() {
                 batches={batches}
                 profile={activeTaxProfile}
                 busy={exportBusy}
+                onSaveAccountingConfig={async (accountingConfig) => {
+                  await handleSaveBusinessSettings({ accountingConfig });
+                  setBanner({
+                    type: 'success',
+                    text: '기초잔액 · 대출 · 자본 · 세무조정 설정이 저장되었습니다.',
+                  });
+                }}
                 onGenerateExport={handleGenerateExport}
               />
             )}

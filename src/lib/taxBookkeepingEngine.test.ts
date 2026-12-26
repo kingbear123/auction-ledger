@@ -1,24 +1,28 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildDoubleEntryPackage,
+  buildNtsTaxAdjustmentForms,
   buildSelfFilingSummary,
+  calculateProgressiveIncomeTax,
   calculateProvisionalFilingDeadline,
   classifyAuctionExpense,
   evaluateBookkeepingObligation,
 } from './taxBookkeepingEngine';
 import { buildVirtualDemoDataset } from './demoDataset';
-import type { AuctionCase, LedgerEntry, UserProfile } from '../types/domain';
+import type { AuctionCase, BusinessAccountingConfig, LedgerEntry, UserProfile } from '../types/domain';
 
 describe('Korean Tax Bookkeeping & Double-Entry Accounting Engine', () => {
   const demo = buildVirtualDemoDataset('test-user');
   const biz1Cases = demo.cases.filter((c) => c.businessId === 'demo-biz-1');
   const biz1Entries = demo.entries.filter((e) => e.businessId === 'demo-biz-1');
+  const biz1 = demo.businesses.find((b) => b.id === 'demo-biz-1')!;
   const biz1Profile: UserProfile = {
     ownerId: 'test-user',
     businessType: 'general',
     businessName: '한빛부동산매매',
     ownerName: '김한빛',
     bizRegNo: '214-23-54910',
+    accountingConfig: biz1.accountingConfig,
     updatedAt: '2026-12-20T00:00:00.000Z',
   };
 
@@ -243,4 +247,113 @@ describe('Korean Tax Bookkeeping & Double-Entry Accounting Engine', () => {
     expect(summary.totalIncomeSupply).toBe(0);
     expect(summary.obligationSalesAmount).toBe(0);
   });
+
+  test('NTS-1: Opening balances, loans, and owner capital produce balanced ending BS (positive bank) & exact COGS schedule', () => {
+    const pkg = buildDoubleEntryPackage(biz1Entries, biz1Cases, biz1Entries, biz1.accountingConfig);
+
+    expect(pkg.isBalanced).toBe(true);
+    expect(pkg.balanceSheet.isEndingBsBalanced).toBe(true);
+    expect(pkg.balanceSheet.totalEndingAssets).toBe(
+      pkg.balanceSheet.totalEndingLiabilities + pkg.balanceSheet.totalEndingEquity
+    );
+
+    // Ending 103 보통예금 must be positive 145,004,000원
+    const bank = pkg.balanceSheet.lines.find((l) => l.accountCode === '103')!;
+    expect(bank.openingAmount).toBe(220_000_000);
+    expect(bank.endingAmount).toBe(145_004_000);
+
+    // Ending 293 장기차입금 = 640M borrowed - 300M repaid = 340M
+    const loan = pkg.balanceSheet.lines.find((l) => l.accountCode === '293')!;
+    expect(loan.endingAmount).toBe(340_000_000);
+
+    // Ending Assets = 653,899,000; Liabilities = 364,372,000; Equity = 289,527,000
+    expect(pkg.balanceSheet.totalEndingAssets).toBe(653_899_000);
+    expect(pkg.balanceSheet.totalEndingLiabilities).toBe(364_372_000);
+    expect(pkg.balanceSheet.totalEndingEquity).toBe(289_527_000);
+
+    // Official COGS formula: 기초재고(0) + 당기매입(715,903,000) - 기말재고(299,425,000) = 416,478,000
+    const sch = pkg.incomeStatement.cogsSchedule;
+    expect(sch.openingInventory).toBe(0);
+    expect(sch.currentInventoryAcquisitions).toBe(715_903_000);
+    expect(sch.endingInventory).toBe(299_425_000);
+    expect(sch.openingInventory + sch.currentInventoryAcquisitions - sch.endingInventory).toBe(416_478_000);
+    expect(sch.totalCogs).toBe(416_478_000);
+  });
+
+  test('NTS-2: Form 47, Form 52 (0 KRW diff), 자기/외부조정 (6억/1.5억), and Section 64 comparative tax compute accurately', () => {
+    const summary = buildSelfFilingSummary(biz1Entries, biz1Cases, biz1Entries, biz1Profile);
+    const customConfig: BusinessAccountingConfig = {
+      ...biz1.accountingConfig!,
+      taxAdjustments: [
+        {
+          id: 'adj-1',
+          direction: 'addition',
+          subject: '업무무관 가사경비 불산입',
+          amount: 1_200_000,
+          disposal: 'outflow',
+          note: '소득세법 제33조',
+        },
+        {
+          id: 'adj-2',
+          direction: 'deduction',
+          subject: '감가상각비 시인부족액 추인',
+          amount: 200_000,
+          disposal: 'retained',
+          note: '전기 유보 추인',
+        },
+      ],
+    };
+    const pkg = buildDoubleEntryPackage(biz1Entries, biz1Cases, biz1Entries, customConfig);
+    const forms = buildNtsTaxAdjustmentForms({
+      selfSummary: summary,
+      doubleEntry: pkg,
+      profile: biz1Profile,
+      cases: biz1Cases,
+      entries: biz1Entries,
+      accountingConfig: customConfig,
+    });
+
+    // 자기조정(B) since priorYearRevenue 320M < 600M trading threshold
+    expect(forms.regimeAssessment.regime).toBe('self_adjustment');
+    expect(forms.regimeAssessment.canSelfFileDirectly).toBe(true);
+
+    // 외부조정(A) when priorYearRevenue >= 600M for trading
+    const extForms = buildNtsTaxAdjustmentForms({
+      selfSummary: summary,
+      doubleEntry: pkg,
+      profile: biz1Profile,
+      cases: biz1Cases,
+      entries: biz1Entries,
+      accountingConfig: { ...customConfig, priorYearRevenue: 650_000_000 },
+    });
+    expect(extForms.regimeAssessment.regime).toBe('external_adjustment');
+    expect(extForms.regimeAssessment.canSelfFileDirectly).toBe(false);
+
+    // Form 47: 43,527,000 + 1,200,000 - 200,000 = 44,527,000
+    expect(forms.form47.bookNetIncome).toBe(43_527_000);
+    expect(forms.form47.totalAdditions).toBe(1_200_000);
+    expect(forms.form47.totalDeductions).toBe(200_000);
+    expect(forms.form47.adjustedTaxableIncome).toBe(44_527_000);
+
+    // Form 52: VAT taxable (7,920,000) + VAT exempt goods (460,000,000) + non-op (85,000) === ledger (468,005,000)
+    expect(forms.form52.vatTaxableSupply).toBe(7_920_000);
+    expect(forms.form52.vatExemptGoodsSupply).toBe(460_000_000);
+    expect(forms.form52.vatReportedTotal).toBe(467_920_000);
+    expect(forms.form52.ledgerGrossIncome).toBe(468_005_000);
+    expect(forms.form52.reconciliationDiff).toBe(0);
+    expect(forms.form52.isReconciled).toBe(true);
+
+    // Section 64: Case 1 held < 1 year (2026-03-26 -> 2026-08-05 = 132 days) => 70% housing short-term rate triggers comparative tax!
+    expect(forms.section64.applicable).toBe(true);
+    expect(forms.section64.soldPropertyRows.length).toBe(1);
+    expect(forms.section64.soldPropertyRows[0].holdingDays).toBe(132);
+    expect(forms.section64.soldPropertyRows[0].appliedCapitalGainsRate).toBe(0.7);
+    expect(forms.section64.isSection64Triggered).toBe(true);
+    expect(forms.section64.finalEstimatedTax).toBe(forms.section64.comparativeMethodTax);
+
+    // Progressive income tax sanity check (소득세법 제55조)
+    expect(calculateProgressiveIncomeTax(14_000_000)).toBe(840_000);
+    expect(calculateProgressiveIncomeTax(50_000_000)).toBe(6_240_000);
+  });
 });
+

@@ -2,7 +2,7 @@ rules_version = '2';
 
 // Assumed Data Model:
 // - Collection user_profiles (ID: {uid}) -> ownerId: string (immutable, == uid), businessType: enum, businessName/ownerName/bizRegNo/driveRootFolderId: optional string, updatedAt: string
-// - Collection business_entities (ID: auto) -> ownerId: string (immutable), businessName: string (1..120), ownerName: string (0..80), bizRegNo: string (0..20), businessType: enum, memo: string (0..300), driveFolderId: optional string, createdAt/updatedAt: string
+// - Collection business_entities (ID: auto) -> ownerId: string (immutable), businessName: string (1..120), ownerName: string (0..80), bizRegNo: string (0..20), businessType: enum, memo: string (0..300), driveFolderId: optional string, accountingConfig: optional validated map (opening balances, loans, capital, taxAdjustments <=30), createdAt/updatedAt: string
 // - Collection auction_cases (ID: auto) -> ownerId: string (immutable), businessId: optional string (FK to business_entities), assetType/taxType/status: enum, caseNumber/courtName/title/bidDate/balanceDueDate: string, winningBidAmount/depositAmount: number, driveFolderId: optional string, metadata: validated map (13 allowlisted keys), checklist: list (<=30), createdAt/updatedAt: string
 // - Collection documents (ID: auto) -> ownerId: string (immutable), businessId: optional string (FK), caseId: string (immutable FK to auction_cases), docCategory/ocrStatus: enum, originalFilename/mimeType/ocrSummary: string, driveFileId/driveWebUrl/blobId: optional string, ocrConfidence: number (0..1), createdAt: string
 // - Collection document_blobs (ID: auto) -> ownerId: string (immutable), documentId/caseId: string (FK to auction_cases), dataUrl: data:image/* string (<=900000), mimeType: image enum, byteSize: int (1..900000), createdAt: string
@@ -92,6 +92,27 @@ service cloud.firestore {
         && isValidStr(data.updatedAt, 10, 40);
     }
 
+    function isValidAccountingConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasOnly([
+          'priorYearRevenue', 'openingCashBank', 'openingInventory',
+          'openingRealEstate', 'openingLoans', 'openingDeposits',
+          'loanBorrowings', 'loanRepayments', 'ownerContributions',
+          'ownerDrawings', 'taxAdjustments'
+        ])
+        && (!('priorYearRevenue' in cfg) || isValidMoney(cfg.priorYearRevenue))
+        && (!('openingCashBank' in cfg) || isValidMoney(cfg.openingCashBank))
+        && (!('openingInventory' in cfg) || isValidMoney(cfg.openingInventory))
+        && (!('openingRealEstate' in cfg) || isValidMoney(cfg.openingRealEstate))
+        && (!('openingLoans' in cfg) || isValidMoney(cfg.openingLoans))
+        && (!('openingDeposits' in cfg) || isValidMoney(cfg.openingDeposits))
+        && (!('loanBorrowings' in cfg) || isValidMoney(cfg.loanBorrowings))
+        && (!('loanRepayments' in cfg) || isValidMoney(cfg.loanRepayments))
+        && (!('ownerContributions' in cfg) || isValidMoney(cfg.ownerContributions))
+        && (!('ownerDrawings' in cfg) || isValidMoney(cfg.ownerDrawings))
+        && (!('taxAdjustments' in cfg) || (cfg.taxAdjustments is list && cfg.taxAdjustments.size() <= 30));
+    }
+
     function isValidBusinessEntity(data) {
       return data.keys().hasAll([
         'ownerId', 'businessName', 'ownerName', 'bizRegNo',
@@ -99,7 +120,7 @@ service cloud.firestore {
       ])
         && data.keys().hasOnly([
           'ownerId', 'businessName', 'ownerName', 'bizRegNo',
-          'businessType', 'memo', 'driveFolderId', 'createdAt', 'updatedAt'
+          'businessType', 'memo', 'driveFolderId', 'accountingConfig', 'createdAt', 'updatedAt'
         ])
         && isValidStr(data.ownerId, 1, 128)
         && isValidStr(data.businessName, 1, 120)
@@ -108,6 +129,7 @@ service cloud.firestore {
         && data.businessType in ['general', 'simplified', 'exempt', 'corporate', 'corporate_exempt', 'individual']
         && isValidStr(data.memo, 0, 300)
         && isOptionalStr(data, 'driveFolderId', 200)
+        && (!('accountingConfig' in data) || isValidAccountingConfig(data.accountingConfig))
         && isValidStr(data.createdAt, 10, 40)
         && isValidStr(data.updatedAt, 10, 40);
     }
