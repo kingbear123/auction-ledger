@@ -1374,12 +1374,92 @@ export interface BalanceSheetLine {
   endingAmount: number;
 }
 
+export interface ClassifiedBalanceSheet {
+  quickAssets: BalanceSheetLine[];
+  quickAssetsTotal: number;
+  inventoryAssets: BalanceSheetLine[];
+  inventoryAssetsTotal: number;
+  currentAssetsTotal: number;
+  tangibleAssets: BalanceSheetLine[];
+  nonCurrentAssetsTotal: number;
+  currentLiabilities: BalanceSheetLine[];
+  currentLiabilitiesTotal: number;
+  nonCurrentLiabilities: BalanceSheetLine[];
+  nonCurrentLiabilitiesTotal: number;
+  equityItems: BalanceSheetLine[];
+  equityTotal: number;
+}
+
+export interface CostStatementLine {
+  itemNo: string;
+  label: string;
+  amount: number;
+  note: string;
+}
+
+export interface CostStatementPropertyRow {
+  caseId: string;
+  caseNumber: string;
+  title: string;
+  isSold: boolean;
+  purchasePrice: number;
+  acquisitionFees: number;
+  capitalRepair: number;
+  totalCost: number;
+}
+
+export interface StandardCostStatement {
+  openingInventory: number;
+  currentCostLines: CostStatementLine[];
+  totalCurrentCost: number;
+  totalAvailableCost: number;
+  endingInventory: number;
+  otherDisposedAssetCost: number;
+  costOfGoodsSold: number;
+  propertyRows: CostStatementPropertyRow[];
+}
+
+export interface AccountLedgerRow {
+  transactionDate: string;
+  evidenceCode: string;
+  slipNo: string;
+  description: string;
+  counterpartyName: string;
+  debit: number;
+  credit: number;
+  runningBalance: number;
+}
+
+export interface AccountLedgerGroup {
+  accountCode: string;
+  accountName: string;
+  accountClass: AccountClass;
+  ntsCode: string;
+  openingBalance: number;
+  rows: AccountLedgerRow[];
+  totalDebit: number;
+  totalCredit: number;
+  endingBalance: number;
+}
+
+export interface FullTrialBalancePackage {
+  rows: TrialBalanceRow[];
+  totalDebitSum: number;
+  totalCreditSum: number;
+  totalDebitBalance: number;
+  totalCreditBalance: number;
+  isBalanced: boolean;
+}
+
 export interface DoubleEntryPackage {
   journalLines: DoubleEntryJournalLine[];
   totalDebit: number;
   totalCredit: number;
   isBalanced: boolean;
   trialBalance: TrialBalanceRow[];
+  fullTrialBalance: FullTrialBalancePackage;
+  generalLedgerByAccount: AccountLedgerGroup[];
+  costStatement: StandardCostStatement;
   incomeStatement: {
     lines: IncomeStatementLine[];
     cogsSchedule: CogsSchedule;
@@ -1394,6 +1474,7 @@ export interface DoubleEntryPackage {
   };
   balanceSheet: {
     lines: BalanceSheetLine[];
+    classified: ClassifiedBalanceSheet;
     hasOpeningOrFinancingConfig: boolean;
     totalOpeningAssets: number;
     totalAssetsDelta: number;
@@ -2145,12 +2226,235 @@ export function buildDoubleEntryPackage(
     cfg.ownerContributions > 0 ||
     cfg.ownerDrawings > 0;
 
+  // ===== 더존 계층형 표준대차대조표(표준재무상태표) 분류 =====
+  const quickAssetCodes = new Set(['101', '103', '108', '135']);
+  const inventoryAssetCodes = new Set(['146', '147']);
+  const currentLiabilityCodes = new Set(['253', '255', '259']);
+
+  const quickAssets = bsLines.filter((l) => l.section === '자산' && quickAssetCodes.has(l.accountCode));
+  const inventoryAssets = bsLines.filter((l) => l.section === '자산' && inventoryAssetCodes.has(l.accountCode));
+  const tangibleAssets = bsLines.filter(
+    (l) => l.section === '자산' && !quickAssetCodes.has(l.accountCode) && !inventoryAssetCodes.has(l.accountCode)
+  );
+  const currentLiabilities = bsLines.filter(
+    (l) => l.section === '부채' && currentLiabilityCodes.has(l.accountCode)
+  );
+  const nonCurrentLiabilities = bsLines.filter(
+    (l) => l.section === '부채' && !currentLiabilityCodes.has(l.accountCode)
+  );
+  const equityItems = bsLines.filter((l) => l.section === '자본');
+
+  const sumEnding = (arr: BalanceSheetLine[]) => arr.reduce((s, l) => s + l.endingAmount, 0);
+  const quickAssetsTotal = sumEnding(quickAssets);
+  const inventoryAssetsTotal = sumEnding(inventoryAssets);
+  const currentAssetsTotal = quickAssetsTotal + inventoryAssetsTotal;
+  const nonCurrentAssetsTotal = sumEnding(tangibleAssets);
+  const currentLiabilitiesTotal = sumEnding(currentLiabilities);
+  const nonCurrentLiabilitiesTotal = sumEnding(nonCurrentLiabilities);
+  const equityTotal = sumEnding(equityItems);
+
+  const classified: ClassifiedBalanceSheet = {
+    quickAssets,
+    quickAssetsTotal,
+    inventoryAssets,
+    inventoryAssetsTotal,
+    currentAssetsTotal,
+    tangibleAssets,
+    nonCurrentAssetsTotal,
+    currentLiabilities,
+    currentLiabilitiesTotal,
+    nonCurrentLiabilities,
+    nonCurrentLiabilitiesTotal,
+    equityItems,
+    equityTotal,
+  };
+
+  // ===== 더존 정통 합계잔액시산표 (전기이월 포함 → 기말잔액 = 재무상태표·손익계산서 일치) =====
+  const fullTbMap = new Map<string, TrialBalanceRow>();
+  for (const [code, seed] of openingMap.entries()) {
+    const isDebitNormal = seed.section === '자산';
+    const openDebit = isDebitNormal ? Math.max(0, seed.openingAmount) : Math.max(0, -seed.openingAmount);
+    const openCredit = isDebitNormal ? Math.max(0, -seed.openingAmount) : Math.max(0, seed.openingAmount);
+    fullTbMap.set(code, {
+      accountCode: code,
+      accountName: seed.accountName,
+      accountClass: seed.section,
+      debitTotal: openDebit,
+      creditTotal: openCredit,
+      debitBalance: 0,
+      creditBalance: 0,
+    });
+  }
+  for (const row of trialBalance) {
+    const prev = fullTbMap.get(row.accountCode) || {
+      accountCode: row.accountCode,
+      accountName: row.accountName,
+      accountClass: row.accountClass,
+      debitTotal: 0,
+      creditTotal: 0,
+      debitBalance: 0,
+      creditBalance: 0,
+    };
+    prev.debitTotal += row.debitTotal;
+    prev.creditTotal += row.creditTotal;
+    fullTbMap.set(row.accountCode, prev);
+  }
+  let fullDebitSum = 0;
+  let fullCreditSum = 0;
+  let fullDebitBal = 0;
+  let fullCreditBal = 0;
+  const fullTbRows = Array.from(fullTbMap.values())
+    .map((row) => {
+      fullDebitSum += row.debitTotal;
+      fullCreditSum += row.creditTotal;
+      const diff = row.debitTotal - row.creditTotal;
+      const debitBalance = diff > 0 ? diff : 0;
+      const creditBalance = diff < 0 ? Math.abs(diff) : 0;
+      fullDebitBal += debitBalance;
+      fullCreditBal += creditBalance;
+      return { ...row, debitBalance, creditBalance };
+    })
+    .sort((a, b) => a.accountCode.localeCompare(b.accountCode));
+
+  const fullTrialBalance: FullTrialBalancePackage = {
+    rows: fullTbRows,
+    totalDebitSum: fullDebitSum,
+    totalCreditSum: fullCreditSum,
+    totalDebitBalance: fullDebitBal,
+    totalCreditBalance: fullCreditBal,
+    isBalanced:
+      Math.round(fullDebitSum) === Math.round(fullCreditSum) &&
+      Math.round(fullDebitBal) === Math.round(fullCreditBal),
+  };
+
+  // ===== 더존 표준원가명세서 (부동산매매 · 취득 · 공사원가명세서) =====
+  const costBucketDefs: { itemNo: string; key: string; label: string; note: string }[] = [
+    { itemNo: '01', key: '낙찰가/잔금', label: '매입 · 낙찰가액 (토지·건물 취득대금)', note: '경매·공매·일반매매 매입원가' },
+    { itemNo: '02', key: '취득세·등록세', label: '취득세 · 등록면허세 · 지방교육세', note: '취득 부대세금 (부가세 면세)' },
+    { itemNo: '03', key: '법무사·등기비', label: '법무사 보수료 · 소유권이전 등기비', note: '소유권 이전 및 말소 촉탁비' },
+    { itemNo: '04', key: '국민주택채권', label: '국민주택채권 할인료 · 인지/증지대', note: '등기 부대비용' },
+    { itemNo: '05', key: '명도·이사비', label: '명도 합의금 · 강제집행 비용', note: '인도·명도 관련 취득부대비용' },
+    { itemNo: '06', key: '취득 중개보수', label: '취득 중개수수료 (매수 복비)', note: '부동산 매수 중개보수' },
+    { itemNo: '07', key: '자본적지출(수리)', label: '자본적 지출 (샷시·보일러·배관·대수선 공사비)', note: '자산가치 증가 공사원가' },
+    { itemNo: '08', key: '__other__', label: '기타 판매용부동산 취득부대원가', note: '기타 원가 산입분' },
+  ];
+  const costTotalsByKey = new Map<string, number>();
+  const propCostMap = new Map<string, CostStatementPropertyRow>();
+
+  for (const e of sorted) {
+    if (e.ledgerSection !== 'fixed_asset' || e.totalAmount <= 0) continue;
+    const c = caseMap.get(e.caseId);
+    const assetAcct = resolveFixedAssetAccount(c);
+    if (assetAcct.code !== '146') continue;
+
+    const netCost = getNetTaxCost(e);
+    const matchedDef = costBucketDefs.find((d) => d.key === e.auctionCategory);
+    const bucketKey = matchedDef ? matchedDef.key : '__other__';
+    costTotalsByKey.set(bucketKey, (costTotalsByKey.get(bucketKey) || 0) + netCost);
+
+    const isSold = latestDisposalEntryIdByCase.has(e.caseId);
+    const pRow = propCostMap.get(e.caseId) || {
+      caseId: e.caseId,
+      caseNumber: c?.caseNumber || '-',
+      title: c?.title || '미지정 물건',
+      isSold,
+      purchasePrice: 0,
+      acquisitionFees: 0,
+      capitalRepair: 0,
+      totalCost: 0,
+    };
+    if (e.auctionCategory === '낙찰가/잔금') {
+      pRow.purchasePrice += netCost;
+    } else if (e.expenditureNature === 'capital' || e.auctionCategory === '자본적지출(수리)') {
+      pRow.capitalRepair += netCost;
+    } else {
+      pRow.acquisitionFees += netCost;
+    }
+    pRow.totalCost += netCost;
+    propCostMap.set(e.caseId, pRow);
+  }
+
+  const currentCostLines: CostStatementLine[] = costBucketDefs
+    .map((d) => ({
+      itemNo: d.itemNo,
+      label: d.label,
+      amount: costTotalsByKey.get(d.key) || 0,
+      note: d.note,
+    }))
+    .filter((l) => l.amount > 0);
+  const totalCurrentCost = currentCostLines.reduce((s, l) => s + l.amount, 0);
+  const totalAvailableCost = cfg.openingInventory + totalCurrentCost;
+  const costStatement: StandardCostStatement = {
+    openingInventory: cfg.openingInventory,
+    currentCostLines,
+    totalCurrentCost,
+    totalAvailableCost,
+    endingInventory: cogsSchedule.endingInventory,
+    otherDisposedAssetCost: cogsSchedule.otherDisposedAssetCost,
+    costOfGoodsSold: totalCogs,
+    propertyRows: Array.from(propCostMap.values()),
+  };
+
+  // ===== 더존 계정별원장 (전기이월 + 일자별 차변/대변/누적잔액) =====
+  const slipNoByEntryId = new Map<string, string>();
+  let slipCounter = 0;
+  for (const jl of journalLines) {
+    if (!slipNoByEntryId.has(jl.entryId)) {
+      slipCounter += 1;
+      slipNoByEntryId.set(jl.entryId, String(slipCounter).padStart(4, '0'));
+    }
+  }
+
+  const ledgerGroupsMap = new Map<string, AccountLedgerGroup>();
+  for (const tb of fullTbRows) {
+    const openSeed = openingMap.get(tb.accountCode);
+    const openingBalance = openSeed ? openSeed.openingAmount : 0;
+    ledgerGroupsMap.set(tb.accountCode, {
+      accountCode: tb.accountCode,
+      accountName: tb.accountName,
+      accountClass: tb.accountClass,
+      ntsCode: NTS_BS_CODE_MAP[tb.accountCode] || NTS_IS_CODE_MAP[tb.accountCode] || '-',
+      openingBalance,
+      rows: [],
+      totalDebit: 0,
+      totalCredit: 0,
+      endingBalance: openingBalance,
+    });
+  }
+
+  for (const jl of journalLines) {
+    const grp = ledgerGroupsMap.get(jl.accountCode);
+    if (!grp) continue;
+    const isDebitNormal = grp.accountClass === '자산' || grp.accountClass === '비용';
+    const nextRunning = grp.endingBalance + (isDebitNormal ? jl.debit - jl.credit : jl.credit - jl.debit);
+    grp.totalDebit += jl.debit;
+    grp.totalCredit += jl.credit;
+    grp.endingBalance = nextRunning;
+    grp.rows.push({
+      transactionDate: jl.transactionDate,
+      evidenceCode: jl.evidenceCode,
+      slipNo: slipNoByEntryId.get(jl.entryId) || '0000',
+      description: jl.description,
+      counterpartyName: jl.counterpartyName || '-',
+      debit: jl.debit,
+      credit: jl.credit,
+      runningBalance: nextRunning,
+    });
+  }
+
+  const generalLedgerByAccount = Array.from(ledgerGroupsMap.values()).sort((a, b) =>
+    a.accountCode.localeCompare(b.accountCode)
+  );
+
   return {
     journalLines,
     totalDebit,
     totalCredit,
     isBalanced: Math.round(totalDebit) === Math.round(totalCredit),
     trialBalance,
+    fullTrialBalance,
+    generalLedgerByAccount,
+    costStatement,
     incomeStatement: {
       lines: isLines,
       cogsSchedule,
@@ -2165,6 +2469,7 @@ export function buildDoubleEntryPackage(
     },
     balanceSheet: {
       lines: bsLines,
+      classified,
       hasOpeningOrFinancingConfig,
       totalOpeningAssets: calcOpeningAssets,
       totalAssetsDelta,

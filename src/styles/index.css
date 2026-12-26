@@ -1806,11 +1806,244 @@ input[type='checkbox']:disabled {
   }
 }
 
+/* ===== Douzone Smart A Official Tax Document Styles (.dz-*) ===== */
+.dz-container {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.dz-sheet-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 4px;
+}
+
+.dz-sheet {
+  background: #ffffff;
+  color: #111827;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+  padding: 28px 30px;
+  min-width: 760px;
+  max-width: 980px;
+  margin: 0 auto;
+  font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.dz-doc-header {
+  margin-bottom: 14px;
+}
+
+.dz-doc-header-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: #374151;
+  margin-bottom: 6px;
+}
+
+.dz-form-tag {
+  font-weight: 700;
+  color: #111827;
+}
+
+.dz-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  margin-bottom: 10px;
+}
+
+.dz-title-block {
+  flex: 1;
+  text-align: center;
+}
+
+.dz-title {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #000000;
+  text-decoration: underline;
+  text-underline-offset: 6px;
+  text-decoration-thickness: 1.5px;
+}
+
+.dz-subtitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1f2937;
+  margin-top: 6px;
+}
+
+.dz-approval-box {
+  border-collapse: collapse;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.dz-approval-box th,
+.dz-approval-box td {
+  border: 1px solid #1f2937;
+  text-align: center;
+  padding: 3px 8px;
+}
+
+.dz-approval-box th {
+  background: #f3f4f6;
+  font-weight: 700;
+}
+
+.dz-approval-vert {
+  width: 22px;
+  line-height: 1.3;
+}
+
+.dz-approval-sign {
+  height: 36px;
+  width: 52px;
+}
+
+.dz-meta-table,
+.dz-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 10px;
+}
+
+.dz-meta-table th,
+.dz-meta-table td,
+.dz-table th,
+.dz-table td {
+  border: 1px solid #1f2937;
+  padding: 5px 8px;
+  vertical-align: middle;
+}
+
+.dz-meta-table th,
+.dz-table thead th {
+  background: #f3f4f6;
+  color: #111827;
+  font-weight: 700;
+  text-align: center;
+}
+
+.dz-table thead th {
+  border-bottom: 1.5px solid #111827;
+}
+
+.dz-section-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #111827;
+  margin: 12px 0 6px;
+  padding-left: 6px;
+  border-left: 3px solid #111827;
+}
+
+.dz-center {
+  text-align: center;
+}
+
+.dz-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.dz-bold {
+  font-weight: 700;
+}
+
+.dz-subrow td {
+  background: #f9fafb;
+}
+
+.dz-totalrow td {
+  background: #eff6ff;
+  border-top: 1.5px solid #111827;
+  border-bottom: 1.5px solid #111827;
+}
+
+.dz-double-underline {
+  text-decoration: underline;
+  text-decoration-style: double;
+  text-underline-offset: 3px;
+}
+
+.dz-mid-border {
+  border-left: 2px solid #111827 !important;
+}
+
+.dz-footnote {
+  font-size: 11.5px;
+  color: #374151;
+  margin-top: 6px;
+}
+
+.dz-checklist-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px 12px;
+  border: 1px solid #1f2937;
+  padding: 10px 12px;
+  background: #fafafa;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dz-sign-footer {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px dashed #6b7280;
+  text-align: center;
+  font-size: 12.5px;
+}
+
+.dz-sign-footer p {
+  margin: 0 0 10px;
+}
+
+.dz-sign-date {
+  font-weight: 700;
+  margin-bottom: 14px;
+}
+
+.dz-sign-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 12px;
+}
+
+.dz-gl-block {
+  margin-bottom: 16px;
+  break-inside: avoid;
+}
+
+.dz-gl-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #1f2937;
+  color: #ffffff;
+  padding: 5px 10px;
+  font-size: 12px;
+  border: 1px solid #111827;
+  border-bottom: none;
+}
+
 /* ===== Official Tax Filing Print Stylesheet ===== */
 @media print {
   @page {
     size: A4 portrait;
-    margin: 12mm;
+    margin: 10mm;
   }
   .no-print,
   .sidebar,
@@ -1825,9 +2058,12 @@ input[type='checkbox']:disabled {
   }
   .print-header {
     display: block !important;
-    padding-bottom: 12px;
-    margin-bottom: 14px;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
     border-bottom: 2px solid #171717;
+  }
+  .print-hide-when-dz {
+    display: none !important;
   }
   .main-area {
     margin-left: 0 !important;
@@ -1840,7 +2076,28 @@ input[type='checkbox']:disabled {
     box-shadow: none !important;
     border: 1px solid #d4d4d4 !important;
     break-inside: auto !important;
-    padding: 14px !important;
+    padding: 12px !important;
+  }
+  .dz-sheet-scroll {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+  .dz-sheet {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    font-size: 9.5pt !important;
+  }
+  .dz-page-break {
+    page-break-after: always;
+    break-after: page;
+  }
+  .dz-sheet-scroll:last-child .dz-page-break {
+    page-break-after: auto;
+    break-after: auto;
   }
   .table-wrap {
     overflow: visible !important;
@@ -1861,8 +2118,11 @@ input[type='checkbox']:disabled {
   body {
     background: #ffffff !important;
     color: #000000 !important;
-    font-size: 11.5pt !important;
+    font-size: 10.5pt !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 }
+
 
 

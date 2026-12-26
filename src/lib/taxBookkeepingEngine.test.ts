@@ -355,5 +355,44 @@ describe('Korean Tax Bookkeeping & Double-Entry Accounting Engine', () => {
     expect(calculateProgressiveIncomeTax(14_000_000)).toBe(840_000);
     expect(calculateProgressiveIncomeTax(50_000_000)).toBe(6_240_000);
   });
+
+  test('NTS-3: Douzone classified BS, itemized Cost Statement, symmetric Trial Balance, and General Ledger reconcile 1:1', () => {
+    const pkg = buildDoubleEntryPackage(biz1Entries, biz1Cases, biz1Entries, biz1.accountingConfig);
+
+    // Classified Balance Sheet subtotals match grand totals
+    const cls = pkg.balanceSheet.classified;
+    expect(cls.currentAssetsTotal + cls.nonCurrentAssetsTotal).toBe(pkg.balanceSheet.totalEndingAssets);
+    expect(cls.currentLiabilitiesTotal + cls.nonCurrentLiabilitiesTotal).toBe(
+      pkg.balanceSheet.totalEndingLiabilities
+    );
+    expect(cls.equityTotal).toBe(pkg.balanceSheet.totalEndingEquity);
+    expect(cls.quickAssetsTotal + cls.inventoryAssetsTotal).toBe(cls.currentAssetsTotal);
+
+    // Standard Cost Statement (표준원가명세서) reconciles to Income Statement COGS
+    const cs = pkg.costStatement;
+    expect(cs.openingInventory).toBe(0);
+    expect(cs.totalCurrentCost).toBe(715_903_000);
+    expect(cs.totalAvailableCost - cs.endingInventory).toBe(cs.costOfGoodsSold);
+    expect(cs.costOfGoodsSold).toBe(pkg.incomeStatement.totalCogs);
+    expect(cs.propertyRows.length).toBe(2); // Case 1 (sold) + Case 3 (ending inventory)
+    expect(cs.propertyRows.find((r) => r.caseId === 'demo-case-1')?.isSold).toBe(true);
+    expect(cs.propertyRows.find((r) => r.caseId === 'demo-case-3')?.isSold).toBe(false);
+
+    // Full Trial Balance (전기이월 포함) balances symmetrically and 103 보통예금 has positive 145,004,000 debit balance
+    expect(pkg.fullTrialBalance.isBalanced).toBe(true);
+    expect(pkg.fullTrialBalance.totalDebitSum).toBe(pkg.fullTrialBalance.totalCreditSum);
+    expect(pkg.fullTrialBalance.totalDebitBalance).toBe(pkg.fullTrialBalance.totalCreditBalance);
+    const tbBank = pkg.fullTrialBalance.rows.find((r) => r.accountCode === '103')!;
+    expect(tbBank.debitBalance).toBe(145_004_000);
+    expect(tbBank.creditBalance).toBe(0);
+
+    // General Ledger (계정별원장) ending balance matches BS ending amount for every BS account
+    for (const bsLine of pkg.balanceSheet.lines) {
+      if (bsLine.accountCode === '375') continue; // Net income is closing summary
+      const gl = pkg.generalLedgerByAccount.find((g) => g.accountCode === bsLine.accountCode);
+      expect(gl).toBeTruthy();
+      expect(gl!.endingBalance).toBe(bsLine.endingAmount);
+    }
+  });
 });
 

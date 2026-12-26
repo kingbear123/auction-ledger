@@ -40,6 +40,7 @@ import {
   normalizeAccountingConfig,
   type BookkeepingModeChoice,
 } from '../lib/taxBookkeepingEngine';
+import { DouzonePrintView } from './DouzonePrintView';
 
 interface TaxExportViewProps {
   entries: LedgerEntry[];
@@ -69,7 +70,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
   onGenerateExport,
 }) => {
   const year = new Date().getFullYear();
-  const [viewMode, setViewMode] = useState<'self_filing' | 'accountant_package'>('self_filing');
+  const [viewMode, setViewMode] = useState<'douzone_forms' | 'self_filing' | 'accountant_package'>('douzone_forms');
   const [selfSubTab, setSelfSubTab] = useState<
     'income_tax' | 'double_entry' | 'tax_adjustment' | 'vat' | 'capital_gains'
   >('income_tax');
@@ -259,8 +260,8 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      {/* Print-only document header */}
-      <div className="print-header">
+      {/* Print-only document header (hidden when printing full Douzone A4 sheets which carry their own official headers) */}
+      <div className={`print-header ${viewMode === 'douzone_forms' ? 'print-hide-when-dz' : ''}`}>
         <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>
           낙찰장부 — {isDoubleEntry ? '복식부기 표준 세무신고 서식' : '간편장부 세무신고 서식'}
         </h2>
@@ -278,23 +279,30 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
       )}
 
       {/* Shared Period & Obligation Filter Header */}
-      <div className="card">
+      <div className={`card ${viewMode === 'douzone_forms' ? 'print-hide-when-dz' : ''}`}>
         <div className="card-header" style={{ flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <h2 className="card-title">세무신고 · 직접 기장 (홈택스 셀프신고 & 세무사 전달)</h2>
+            <h2 className="card-title">세무신고 · 더존 양식 출력 (세무서 제출서류 & 홈택스 직접신고)</h2>
             <p className="card-subtitle">
-              일반과세자 매출 8,000만 원 이상 · 법인사업자 · 업종별 법정 기준 초과 시 자동으로{' '}
-              <strong>복식부기 표준 서식 (매출원가·선수금 대체 포함)</strong>으로 전환됩니다.
+              더존 Smart A와 동일한 <strong>세무서 제출용 공식 신고서류(표준대차대조표·손익계산서·원가명세서·시산표·별지47/52호·계정별원장)</strong>를 A4 인쇄/PDF 및 엑셀로 출력합니다.
             </p>
           </div>
           <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`chip-btn ${viewMode === 'douzone_forms' ? 'selected' : ''}`}
+              onClick={() => setViewMode('douzone_forms')}
+            >
+              <Printer size={14} />
+              더존 양식 출력 (세무서 제출서류)
+            </button>
             <button
               type="button"
               className={`chip-btn ${viewMode === 'self_filing' ? 'selected' : ''}`}
               onClick={() => setViewMode('self_filing')}
             >
               <BookOpenCheck size={14} />
-              직접 세무신고 (홈택스)
+              홈택스 항목 복사 · 세무조정 편집
             </button>
             <button
               type="button"
@@ -2005,6 +2013,40 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
         </div>
       )}
 
+      {/* MODE 0: DOUZONE SMART A OFFICIAL TAX OFFICE SUBMISSION PRINT FORMS */}
+      {viewMode === 'douzone_forms' && (
+        filteredEntries.length === 0 ? (
+          <div className="card">
+            <div className="empty-state">
+              <h3>선택한 기간에 기장된 내역이 없습니다</h3>
+              <p>수입 또는 지출을 기장하면 세무서 제출용 표준대차대조표·표준손익계산서·표준원가명세서가 자동 생성됩니다.</p>
+            </div>
+          </div>
+        ) : (
+          <DouzonePrintView
+            profile={profile}
+            periodStart={periodStart}
+            periodEnd={periodEnd}
+            obligation={obligation}
+            selfSummary={selfSummary}
+            doubleEntry={doubleEntry}
+            ntsForms={ntsForms}
+            busy={busy}
+            onDownloadExcel={() =>
+              onGenerateExport({
+                periodStart,
+                periodEnd,
+                caseIdFilter,
+                mode: 'excel',
+                bookkeepingMode,
+                filteredEntries,
+                allEntries: entries,
+              })
+            }
+          />
+        )
+      )}
+
       {/* MODE 2: ACCOUNTANT DELIVERY PACKAGE */}
       {viewMode === 'accountant_package' && (
         <>
@@ -2012,7 +2054,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
             <div className="card-header">
               <div>
                 <h3 className="card-title">
-                  세무사 전달 · 보관용 패키지 ({isDoubleEntry ? '복식부기 8시트 엑셀 (별지 47·52호 포함)' : '간편장부 5시트 엑셀'} + 증빙 합본 PDF)
+                  세무사 전달 · 보관용 패키지 ({isDoubleEntry ? '더존 양식 12시트 엑셀 (대차대조표·손익·원가·시산표·별지47/52호·원장)' : '간편장부 5시트 엑셀'} + 증빙 합본 PDF)
                 </h3>
                 <p className="card-subtitle">
                   엑셀 장부의 증빙번호(EV-ID)와 증빙 PDF 목차·페이지 순서가 1:1로 자동 매칭됩니다.
