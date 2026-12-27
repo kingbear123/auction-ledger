@@ -10,6 +10,7 @@ import {
   type SelfFilingSummary,
   type StatutorySupplementalFormsPackage,
 } from '../lib/taxBookkeepingEngine';
+import { recordAppError } from '../lib/errorTracker';
 import { OfficialNtsPdfViewer } from './OfficialNtsPdfViewer';
 
 export type DouzoneDocKey =
@@ -249,6 +250,11 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
       } catch (err) {
         if (!cancelled) {
           console.error('Failed to build official NTS PDF:', err);
+          recordAppError({
+            source: 'pdf',
+            message: err instanceof Error ? err.message : '국세청 원본 공식 서식 PDF 생성 실패',
+            tab: 'export',
+          });
           setPreviewError(
             '국세청 원본 공식 서식 PDF를 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.'
           );

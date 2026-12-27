@@ -2,7 +2,10 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { installGlobalErrorListeners } from './lib/errorTracker';
 import './styles/index.css';
+
+installGlobalErrorListeners();
 
 // Recover cleanly if a deploy rotates hashed lazy-loaded chunks while the app is open
 window.addEventListener('vite:preloadError', (event) => {

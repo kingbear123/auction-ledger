@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, ExternalLink, FileCheck2, Loader2, Printer, ZoomIn, ZoomOut } from 'lucide-react';
+import { recordAppError } from '../lib/errorTracker';
 
 interface OfficialNtsPdfViewerProps {
   pdfBytes: Uint8Array | null;
@@ -135,6 +136,11 @@ export const OfficialNtsPdfViewer: React.FC<OfficialNtsPdfViewerProps> = ({
       } catch (err) {
         if (!cancelled) {
           console.error('Official NTS PDF preview render error:', err);
+          recordAppError({
+            source: 'pdf',
+            message: err instanceof Error ? err.message : 'PDF 화면 미리보기 렌더링 오류',
+            tab: 'export',
+          });
           setRenderError(
             '화면 미리보기 렌더링 중 오류가 발생했습니다. 상단 [PDF 저장] 또는 [새 탭에서 보기]로 원본 PDF를 바로 확인해 주세요.'
           );

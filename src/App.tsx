@@ -100,8 +100,10 @@ import { GoogleAuthButton } from './components/GoogleAuthButton';
 import { BusinessSelectorView } from './components/BusinessSelectorView';
 import { ConfirmDriveModal, type DriveConfirmDetails } from './components/ConfirmDriveModal';
 import { ConfirmModal, type ConfirmModalConfig } from './components/ConfirmModal';
+import { HelpBotWidget } from './components/HelpBotWidget';
 import { LandingView } from './components/LandingView';
 import { MonthlyCashflowChart } from './components/MonthlyCashflowChart';
+import { recordAppError } from './lib/errorTracker';
 import type { SmartCaptureSavePayload } from './components/SmartCaptureModal';
 import type { LegalTab } from './components/LegalModal';
 
@@ -182,6 +184,17 @@ export function App() {
   );
   const [banner, setBanner] = useState<{ type: 'success' | 'danger' | 'info'; text: string } | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
+
+  // Mirror every danger alert banner into the HelpBot Error 119 tracker automatically
+  useEffect(() => {
+    if (banner?.type === 'danger' && banner.text) {
+      recordAppError({
+        source: 'banner',
+        message: banner.text,
+        tab: activeTab,
+      });
+    }
+  }, [banner, activeTab]);
 
   // Explicit confirmation modal for mutating Google Drive operations
   const [pendingDriveAction, setPendingDriveAction] = useState<{
@@ -2761,6 +2774,28 @@ export function App() {
           </div>
         </div>
       )}
+
+      {/* Always-available Zero-Cost In-App HelpBot & Error 119 Diagnostic Assistant */}
+      <HelpBotWidget
+        activeTab={activeTab}
+        demoMode={demoMode}
+        profile={activeTaxProfile}
+        cases={cases}
+        entries={entries}
+        pendingInboxCount={pendingInboxDocs.length}
+        regimeLabel={bookkeepingObligation.regimeLabel}
+        onNavigateTab={(tab) => {
+          setActiveTab(tab);
+          if (tab === 'cases') setSelectedCaseId(null);
+        }}
+        onOpenCapture={() => {
+          setCaptureDefaultCaseId(selectedCase?.id || cases[0]?.id || '');
+          setCaptureInitialFlow('expense');
+          setCaptureInboxItem(null);
+          setEditingLedgerEntry(null);
+          setCaptureOpen(true);
+        }}
+      />
     </div>
   );
 }
