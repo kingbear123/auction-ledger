@@ -102,12 +102,16 @@ const COUNTERPARTY_HEADERS = [
   '가맹점',
   '거래처명',
   '거래처',
+  '보낸분받는분',
   '받는분',
   '보내는분',
+  '보낸분',
   '의뢰인',
+  '상대방명',
   '상대방',
   '상대계좌명',
   '거래상대방',
+  '입출금처',
   '상호',
   'merchant',
   'counterparty',
@@ -116,6 +120,10 @@ const COUNTERPARTY_HEADERS = [
 const DESC_HEADERS = [
   '기재내용',
   '거래내용',
+  '적요내용',
+  '통장표시내용',
+  '내통장표시',
+  '송금메모',
   '적요',
   '내용',
   '거래내역',
@@ -158,6 +166,8 @@ const AMOUNT_HEADERS = [
   '승인금액',
   '이용금액',
   '결제금액',
+  '결제원금',
+  '국내이용금액',
   '거래금액',
   '매출금액',
   '원화금액',
@@ -170,9 +180,23 @@ const AMOUNT_HEADERS = [
 
 const VAT_HEADERS = ['부가세', '부가가치세', '세액', 'vat'];
 const SUPPLY_HEADERS = ['공급가액', '공급가', 'supply'];
-const STATUS_HEADERS = ['승인상태', '거래상태', '결제상태', '매입상태', '취소여부', '취소구분', '상태', 'status'];
+const STATUS_HEADERS = [
+  '승인상태',
+  '거래상태',
+  '결제상태',
+  '매입상태',
+  '취소여부',
+  '취소구분',
+  '매출구분',
+  '승인구분',
+  '결제구분',
+  '정상취소',
+  '공제여부',
+  '상태',
+  'status',
+];
 const BIZNO_HEADERS = ['가맹점사업자번호', '사업자등록번호', '사업자번호', 'bizno'];
-const FLOW_TYPE_HEADERS = ['입출금구분', '거래구분', '구분', '입출구분'];
+const FLOW_TYPE_HEADERS = ['입출금구분', '입출금', '입출구분', '입출', '거래구분', '구분', '거래종류'];
 
 function normalizeHeaderToken(raw: string): string {
   return String(raw || '')
@@ -300,7 +324,13 @@ function excelCellToString(value: unknown): string {
 async function parseXlsxGrid(buffer: ArrayBuffer): Promise<string[][]> {
   const ExcelJS = await import('exceljs');
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buffer);
+  try {
+    await wb.xlsx.load(buffer);
+  } catch {
+    throw new Error(
+      '엑셀(.xlsx) 파일을 열 수 없습니다. 비밀번호(암호)가 설정된 은행·카드 파일이라면 엑셀에서 암호를 해제해 다시 저장(.xlsx 또는 .csv)한 뒤 올려 주세요.'
+    );
+  }
   const sheet = wb.worksheets.find((ws) => ws.rowCount > 0) || wb.worksheets[0];
   if (!sheet) return [];
 
@@ -548,20 +578,20 @@ export function autoClassifyStatementText(
         confidenceNote: '월세·임대료 키워드 자동 인식',
       };
     }
-    if (/(매도|양도|매각대금|매매잔금)/.test(hay)) {
-      return {
-        auctionCategory: '매도대금(양도/매각)',
-        evidenceType,
-        paymentMethod,
-        confidenceNote: '매도·양도 대금 자동 인식',
-      };
-    }
     if (/(계약금|중도금|선수금)/.test(hay)) {
       return {
         auctionCategory: '계약금·중도금 수령',
         evidenceType,
         paymentMethod,
         confidenceNote: '계약금·중도금(선수금) 자동 인식',
+      };
+    }
+    if (/(매도|양도|매각대금|매매잔금)/.test(hay)) {
+      return {
+        auctionCategory: '매도대금(양도/매각)',
+        evidenceType,
+        paymentMethod,
+        confidenceNote: '매도·양도 대금 자동 인식',
       };
     }
     if (/(배당|공탁|출급|법원)/.test(hay)) {
@@ -820,12 +850,12 @@ export async function parseBankCardStatementFile(
     throw new Error('파일에서 거래내역 데이터를 찾지 못했습니다. 비어 있거나 암호화된 파일인지 확인해 주세요.');
   }
 
-  // Scan top 25 rows to locate the actual table header (skipping bank/card account info preamble)
+  // Scan top 40 rows to locate the actual table header (skipping bank/card account info preamble)
   let bestRowIdx = -1;
   let bestScore = 0;
   let colMap: ColumnMap | null = null;
 
-  const scanLimit = Math.min(grid.length, 25);
+  const scanLimit = Math.min(grid.length, 40);
   for (let r = 0; r < scanLimit; r++) {
     const scored = scoreHeaderRow(grid[r]);
     if (scored.score > bestScore) {
@@ -844,15 +874,20 @@ export async function parseBankCardStatementFile(
   const headerCells = grid[bestRowIdx];
   const headerJoin = headerCells.join(' ').toLowerCase();
   const hasBankDualCols = colMap.withdrawal >= 0 && colMap.deposit >= 0;
+  const looksLikeBankHeader =
+    /(잔액|거래후잔액|계좌|입출금|적요|기재내용|보낸분|받는분|통장|찾으신|맡기신)/.test(headerJoin) ||
+    /(은행|뱅크|bank|농협|국민은행|신한은행|우리은행|하나은행|기업은행|카카오|토스|케이뱅크|새마을|신협|우체국)/.test(
+      lowerName
+    );
   const looksLikeCardHeader =
-    /(가맹점|승인금액|이용금액|승인번호|카드|할부)/.test(headerJoin) ||
-    /(카드|card|신한카드|삼성카드|현대카드|국민카드|하나카드|롯데카드|우리카드|bc)/.test(lowerName);
+    /(가맹점|승인금액|이용금액|승인번호|카드|할부|공제여부)/.test(headerJoin) ||
+    /(카드|card|신한카드|삼성카드|현대카드|국민카드|하나카드|롯데카드|우리카드|bc|홈택스)/.test(lowerName);
 
   const statementKind: StatementKind = hasBankDualCols
     ? 'bank'
-    : looksLikeCardHeader
+    : looksLikeCardHeader && !looksLikeBankHeader
       ? 'card'
-      : colMap.withdrawal >= 0 || colMap.deposit >= 0
+      : colMap.withdrawal >= 0 || colMap.deposit >= 0 || looksLikeBankHeader
         ? 'bank'
         : 'card';
 
@@ -879,6 +914,12 @@ export async function parseBankCardStatementFile(
     const rawFlowType = colMap.flowType >= 0 ? row[colMap.flowType] || '' : '';
     const rawBizNo = colMap.bizNo >= 0 ? normalizeBizNo(row[colMap.bizNo] || '') : '';
 
+    // Secondary scan for explicit 입금/출금 cell when multiple 구분 columns exist (e.g. KakaoBank)
+    const explicitFlowHint =
+      /(입금|출금|지급|수입)/.test(rawFlowType)
+        ? rawFlowType
+        : row.find((cell) => /^(입금|출금|지급|수입)$/.test(cell.trim())) || '';
+
     let flow: TransactionFlow = 'expense';
     let totalAmount = 0;
     let negativeCancellation = false;
@@ -896,7 +937,10 @@ export async function parseBankCardStatementFile(
       } else if (colMap.amount >= 0) {
         const amt = parseKoreanAmount(row[colMap.amount] || '');
         totalAmount = Math.abs(amt);
-        if (/(입금|수입|\+)/.test(rawFlowType) || (statementKind === 'bank' && amt > 0 && !/(출금|지급)/.test(rawFlowType))) {
+        if (
+          /(입금|수입|\+)/.test(explicitFlowHint) ||
+          (statementKind === 'bank' && amt > 0 && !/(출금|지급)/.test(explicitFlowHint))
+        ) {
           flow = 'income';
         }
       }
@@ -907,11 +951,11 @@ export async function parseBankCardStatementFile(
         flow = 'expense';
         totalAmount = Math.abs(amt);
       } else {
-        if (/(입금|수입)/.test(rawFlowType)) {
-          flow = 'income';
-          totalAmount = Math.abs(amt);
-        } else if (/(출금|지급)/.test(rawFlowType)) {
+        if (/(출금|지급)/.test(explicitFlowHint)) {
           flow = 'expense';
+          totalAmount = Math.abs(amt);
+        } else if (/(입금|수입)/.test(explicitFlowHint)) {
+          flow = 'income';
           totalAmount = Math.abs(amt);
         } else {
           flow = amt > 0 ? 'income' : 'expense';
@@ -925,8 +969,8 @@ export async function parseBankCardStatementFile(
       continue;
     }
 
-    // Cancellation / refund check
-    const statusText = `${rawStatus} ${rawDesc} ${rawCp}`.toLowerCase();
+    // Cancellation / refund check (check status, flowType, description, counterparty)
+    const statusText = `${rawStatus} ${rawFlowType} ${rawDesc} ${rawCp}`.toLowerCase();
     const isCancelled =
       negativeCancellation || /(승인취소|매입취소|결제취소|거래취소|부분취소|취소|환불|승인거절)/.test(statusText);
 
@@ -942,7 +986,15 @@ export async function parseBankCardStatementFile(
     }
     const supplyAmount = Math.max(0, totalAmount - vatAmount);
 
-    const counterpartyName = (rawCp || rawDesc || rawExtra || (statementKind === 'card' ? '카드 가맹점' : '은행 거래처')).trim();
+    const isGenericTransferLabel = (s: string) =>
+      /^(계좌이체|타행입금|타행이체|자동이체|국고납부|지방세납부|지방세|법원납부|현금|카드|이체|입금|출금|전자금융|모바일뱅킹|인터넷뱅킹|스마트뱅킹|펌뱅킹|오픈뱅킹)$/.test(
+        s.trim()
+      );
+    const chosenCounterparty =
+      rawCp ||
+      (rawDesc && !isGenericTransferLabel(rawDesc) ? rawDesc : rawExtra || rawDesc) ||
+      (statementKind === 'card' ? '카드 가맹점' : '은행 거래처');
+    const counterpartyName = chosenCounterparty.trim();
     const descriptionParts = [rawDesc, rawExtra]
       .map((p) => p.trim())
       .filter((p) => p.length > 0 && p !== counterpartyName);
@@ -979,6 +1031,11 @@ export async function parseBankCardStatementFile(
       opts.existingEntries
     );
 
+    const hometaxNonDeductible = /불공제|공제제외/.test(rawStatus);
+    const confidenceNote = hometaxNonDeductible
+      ? `${auto.confidenceNote} · 홈택스 불공제 표시`
+      : auto.confidenceNote;
+
     const selected = !isCancelled && !dup;
 
     parsedRows.push({
@@ -999,13 +1056,13 @@ export async function parseBankCardStatementFile(
       auctionCategory: cls.auctionCategory,
       ledgerSection: cls.ledgerSection,
       expenditureNature: cls.expenditureNature,
-      isVatDeductible: cls.isVatDeductible,
+      isVatDeductible: hometaxNonDeductible ? false : cls.isVatDeductible,
       warningFlags: cls.warningFlags,
       caseId: opts.defaultCaseId,
       isCancelled,
       isDuplicate: Boolean(dup),
       duplicateReason: dup ? `기존 장부 ${dup.evidenceCode} (${dup.transactionDate})와 날짜·금액·거래처 중복` : undefined,
-      confidenceNote: auto.confidenceNote,
+      confidenceNote,
       selected,
       memo: `[${statementKind === 'card' ? '카드내역' : '은행내역'} 자동업로드: ${file.name}]`,
     });
