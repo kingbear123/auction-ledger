@@ -33,7 +33,7 @@ app.use((_req, res, next) => {
     "font-src 'self' data: https://fonts.gstatic.com",
     "img-src 'self' data: blob: https://*.googleusercontent.com https://lh3.googleusercontent.com",
     "connect-src 'self' data: blob: https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://accounts.google.com https://cdn.jsdelivr.net https://tessdata.projectnaptha.com",
-    "frame-src 'self' https://accounts.google.com https://*.firebaseapp.com https://postcode.map.daum.net https://t1.daumcdn.net",
+    "frame-src 'self' blob: https://accounts.google.com https://*.firebaseapp.com https://postcode.map.daum.net https://t1.daumcdn.net",
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",

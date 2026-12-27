@@ -12,6 +12,7 @@ import {
   EXPENDITURE_NATURE_LABELS,
   formatKRW,
   getCaseSaleType,
+  normalizeAccountingConfig,
   PAYMENT_METHOD_LABELS,
   SALE_TYPE_LABELS,
   type BookkeepingModeChoice,
@@ -1644,6 +1645,51 @@ export async function generateFullTaxPackage(params: {
   const zip = new JSZip();
   zip.file(excel.filename, excel.blob);
   zip.file(pdf.filename, pdf.blob);
+
+  // Also bundle the untouched official 2025/2026 NTS statutory PDF forms automatically
+  try {
+    const allEntries = params.allEntries ?? params.entries;
+    const cfg = normalizeAccountingConfig(params.profile?.accountingConfig);
+    const selfSummary = buildSelfFilingSummary(params.entries, params.cases, allEntries, params.profile);
+    const obligation = evaluateBookkeepingObligation(
+      params.profile,
+      selfSummary.obligationSalesAmount,
+      params.bookkeepingMode ?? 'auto',
+      params.cases
+    );
+    const doubleEntry = buildDoubleEntryPackage(params.entries, params.cases, allEntries, cfg);
+    const ntsForms = buildNtsTaxAdjustmentForms({
+      selfSummary,
+      doubleEntry,
+      profile: params.profile,
+      cases: params.cases,
+      entries: params.entries,
+      accountingConfig: cfg,
+    });
+    const supplementalForms = buildStatutorySupplementalForms({
+      entries: params.entries,
+      allEntries,
+      cases: params.cases,
+      selfSummary,
+      doubleEntry,
+      ntsForms,
+    });
+    const filler = await import('./ntsOfficialPdfFiller');
+    const officialPkg = await filler.generateOfficialNtsPackagePdfBytes({
+      profile: params.profile,
+      periodStart: params.periodStart,
+      periodEnd: params.periodEnd,
+      obligation,
+      selfSummary,
+      doubleEntry,
+      ntsForms,
+      supplementalForms,
+    });
+    zip.file(officialPkg.filename, officialPkg.bytes);
+  } catch (err) {
+    console.warn('Could not attach official NTS PDF package into ZIP:', err);
+  }
+
   const zipBlob = await zip.generateAsync({ type: 'blob' });
   const zipFilename = `낙찰장부_세무신고패키지_${params.periodStart}_${params.periodEnd}.zip`;
 

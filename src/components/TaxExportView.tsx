@@ -2072,10 +2072,10 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
             <div className="card-header">
               <div>
                 <h3 className="card-title">
-                  세무사 전달 · 보관용 패키지 ({isDoubleEntry ? '더존 양식 12시트 엑셀 (대차대조표·손익·원가·시산표·별지47/52호·원장)' : '간편장부 5시트 엑셀'} + 증빙 합본 PDF)
+                  세무사 전달 · 보관용 패키지 (국세청 원본 공식 서식 PDF + {isDoubleEntry ? '복식부기 엑셀' : '간편장부 엑셀'} + 증빙 합본 PDF)
                 </h3>
                 <p className="card-subtitle">
-                  엑셀 장부의 증빙번호(EV-ID)와 증빙 PDF 목차·페이지 순서가 1:1로 자동 매칭됩니다.
+                  ZIP 패키지 안에 <strong>국세청 원본 공식 서식 일괄 PDF</strong>, 엑셀 장부, 증빙번호(EV-ID) 매칭 영수증 합본 PDF가 모두 자동 포함됩니다.
                 </p>
               </div>
             </div>

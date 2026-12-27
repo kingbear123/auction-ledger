@@ -1,12 +1,13 @@
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import type { UserProfile } from '../types/domain';
-import type {
-  BookkeepingObligationAssessment,
-  DoubleEntryPackage,
-  NtsTaxAdjustmentFormsPackage,
-  SelfFilingSummary,
-  StatutorySupplementalFormsPackage,
+import {
+  calculateProgressiveIncomeTax,
+  type BookkeepingObligationAssessment,
+  type DoubleEntryPackage,
+  type NtsTaxAdjustmentFormsPackage,
+  type SelfFilingSummary,
+  type StatutorySupplementalFormsPackage,
 } from './taxBookkeepingEngine';
 import {
   FORM_40_6_CODE_BOXES,
@@ -16,6 +17,7 @@ import {
 } from './ntsFormCoordinates';
 
 export type OfficialNtsFormId =
+  | 'form_40_1'
   | 'form_40_6'
   | 'form_40_7'
   | 'form_40_8'
@@ -35,6 +37,14 @@ export interface OfficialNtsFormMeta {
 }
 
 export const OFFICIAL_NTS_FORMS: OfficialNtsFormMeta[] = [
+  {
+    id: 'form_40_1',
+    templateFile: 'form_40_1.pdf',
+    officialNumber: '별지 제40호서식(1)',
+    title: '종합소득세 과세표준확정신고서',
+    revisionLabel: '2026.3.20. 개정 원본 (핵심 5쪽)',
+    downloadFilenameSuffix: '별지40호1_종합소득세확정신고서',
+  },
   {
     id: 'form_40_6',
     templateFile: 'form_40_6.pdf',
@@ -954,12 +964,258 @@ async function fillForm74(ctx: OfficialNtsFillContext, loader: BinaryAssetLoader
   return pdfDoc;
 }
 
+function drawCheckmark(page: PDFPage, cx: number, cy: number, size = 7) {
+  page.drawLine({
+    start: { x: cx - size * 0.45, y: cy + size * 0.05 },
+    end: { x: cx - size * 0.08, y: cy - size * 0.42 },
+    thickness: 1.5,
+    color: INK_COLOR,
+  });
+  page.drawLine({
+    start: { x: cx - size * 0.08, y: cy - size * 0.42 },
+    end: { x: cx + size * 0.55, y: cy + size * 0.48 },
+    thickness: 1.5,
+    color: INK_COLOR,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 0. [별지 제40호서식(1)] <개정 2026. 3. 20.> 종합소득세 과세표준확정신고 및 납부계산서
+//    (핵심 5쪽: 제1쪽 표지/접수증, 제3쪽 기본사항·세액의계산, 제9쪽 사업소득명세서,
+//     제13쪽 종합소득금액명세서, 제15쪽 소득공제명세서)
+// ---------------------------------------------------------------------------
+async function fillForm40_1(ctx: OfficialNtsFillContext, loader: BinaryAssetLoader): Promise<PDFDocument> {
+  const pdfDoc = await PDFDocument.load(await loader('/nts-forms/form_40_1.pdf'));
+  const fonts = await loadFonts(pdfDoc, loader);
+  const p1 = pdfDoc.getPage(0); // 제1쪽: 표지 + 접수증
+  const p2 = pdfDoc.getPage(1); // 제3쪽: ❶ 기본사항 · ❹ 세액의 계산
+  const p3 = pdfDoc.getPage(2); // 제9쪽: ❼ 사업소득명세서
+  const p4 = pdfDoc.getPage(3); // 제13쪽: ❾ 종합소득금액명세서
+  const p5 = pdfDoc.getPage(4); // 제15쪽: ⓫ 소득공제명세서
+
+  const companyName = ctx.profile?.businessName || '';
+  const ownerName = ctx.profile?.ownerName || '';
+  const bizRegNo = ctx.profile?.bizRegNo || '';
+  const year = (ctx.periodEnd || ctx.periodStart || String(new Date().getFullYear())).slice(0, 4);
+  const today = new Date().toISOString().slice(0, 10).split('-');
+  const isSimplified = ctx.obligation.regime === 'simplified';
+  const canSelfAdjust = ctx.ntsForms.regimeAssessment.canSelfFileDirectly;
+
+  const grossRev = isSimplified ? ctx.supplementalForms.form74.grossRevenue : ctx.ntsForms.form52.ledgerGrossIncome;
+  const totalExp = isSimplified
+    ? ctx.supplementalForms.form74.totalNecessaryExpenses
+    : ctx.doubleEntry.incomeStatement.totalCogs +
+      ctx.doubleEntry.incomeStatement.totalOperatingExpense +
+      ctx.doubleEntry.incomeStatement.totalNonOperatingExpense;
+  const taxableIncome = Math.max(
+    0,
+    isSimplified
+      ? ctx.supplementalForms.form74.finalSimplifiedIncome
+      : ctx.ntsForms.form47.adjustedTaxableIncome
+  );
+  const basicDeduction = 1_500_000;
+  const taxBase = Math.max(0, taxableIncome - basicDeduction);
+  const computedTax = isSimplified
+    ? calculateProgressiveIncomeTax(taxBase)
+    : ctx.ntsForms.section64.finalEstimatedTax;
+  const progressiveRatePct =
+    taxBase <= 14_000_000
+      ? 6
+      : taxBase <= 50_000_000
+        ? 15
+        : taxBase <= 88_000_000
+          ? 24
+          : taxBase <= 150_000_000
+            ? 35
+            : taxBase <= 300_000_000
+              ? 38
+              : taxBase <= 500_000_000
+                ? 40
+                : taxBase <= 1_000_000_000
+                  ? 42
+                  : 45;
+  const taxRateLabel =
+    !isSimplified && ctx.ntsForms.section64.isSection64Triggered
+      ? '제64조 비교과세 적용'
+      : `${progressiveRatePct}% (기본세율)`;
+
+  // --- Page 1: 제1쪽 표지 & 접수증 ---
+  drawInBox(p1, year, { x0: 145, x1: 178, yBottom: 775, yTop: 793 }, fonts, {
+    align: 'center',
+    fontSize: 13,
+    bold: true,
+  });
+  drawInBox(p1, year, { x0: 182, x1: 207, yBottom: 191, yTop: 204 }, fonts, {
+    align: 'center',
+    fontSize: 9.5,
+    bold: true,
+  });
+  drawInBox(p1, ownerName, { x0: 76, x1: 206, yBottom: 170, yTop: 188 }, fonts, {
+    align: 'center',
+    fontSize: 9,
+    bold: true,
+  });
+  if (isSimplified) {
+    drawCheckmark(p1, 360.8, 121.0, 6); // 8. 간편장부소득금액계산서
+  } else {
+    drawCheckmark(p1, 156.8, 146.5, 6); // 1. 재무상태표
+    drawCheckmark(p1, 156.8, 133.8, 6); // 2. 손익계산서와 그 부속서류
+    drawCheckmark(p1, 156.8, 121.0, 6); // 3. 합계잔액시산표
+    drawCheckmark(p1, 156.8, 108.1, 6); // 4. 조정계산서
+  }
+
+  // --- Page 2: 제3쪽 ❶ 기본사항 · ❹ 세액의 계산 ---
+  drawInBox(p2, year, { x0: 155, x1: 187, yBottom: 757, yTop: 773 }, fonts, {
+    align: 'center',
+    fontSize: 12.5,
+    bold: true,
+  });
+  drawInBox(p2, ownerName, { x0: 129.5, x1: 257.5, yBottom: 696.2, yTop: 708.5 }, fonts, {
+    align: 'center',
+    fontSize: 9,
+    bold: true,
+  });
+
+  // ⑧ 기장의무 체크 (1 복식부기의무자 / 2 간편장부대상자)
+  if (isSimplified) {
+    drawCheckmark(p2, 286.5, 649.3, 6.5);
+  } else {
+    drawCheckmark(p2, 138.5, 649.3, 6.5);
+  }
+  // ⑨ 신고유형 체크 (11 자기조정 / 12 외부조정 / 20 간편장부)
+  if (isSimplified) {
+    drawCheckmark(p2, 299.5, 634.6, 6.5);
+  } else if (canSelfAdjust) {
+    drawCheckmark(p2, 139.5, 634.6, 6.5);
+  } else {
+    drawCheckmark(p2, 188.5, 634.6, 6.5);
+  }
+  // ⑩ 신고구분 체크 (10 정기신고)
+  drawCheckmark(p2, 138.5, 620.0, 6.5);
+
+  // ❹ 세액의 계산 (종합소득세 col: x 237.6..393.6)
+  const drawTaxCell = (yBottom: number, yTop: number, text: string, bold = false) => {
+    drawInBox(p2, text, { x0: 238.5, x1: 392.5, yBottom, yTop }, fonts, {
+      align: 'right',
+      fontSize: 8.5,
+      paddingX: 5,
+      bold,
+    });
+  };
+  drawTaxCell(518.7, 534.5, fmtAmount(taxableIncome), true); // ⑲ 종합소득금액
+  drawTaxCell(502.9, 518.7, fmtAmount(basicDeduction)); // ⑳ 소득공제
+  drawTaxCell(487.1, 502.9, fmtAmount(taxBase), true); // ㉑ 과세표준
+  drawInBox(
+    p2,
+    taxRateLabel,
+    { x0: 238.5, x1: 392.5, yBottom: 471.3, yTop: 487.1 },
+    fonts,
+    { align: 'center', fontSize: 8 }
+  ); // ㉒ 세율
+  drawTaxCell(455.5, 471.3, fmtAmount(computedTax), true); // ㉓ 산출세액
+  drawTaxCell(408.2, 424.0, fmtAmount(computedTax)); // ㉖ 결정세액 종합과세
+  drawTaxCell(376.6, 392.5, fmtAmount(computedTax), true); // ㉘ 결정세액 합계
+  drawTaxCell(317.5, 333.4, fmtAmount(computedTax)); // ㉛ 합계
+  drawTaxCell(286.0, 301.8, fmtAmount(computedTax), true); // ㉝ 납부(환급)할 총세액
+  drawTaxCell(222.8, 238.7, fmtAmount(computedTax), true); // ㉗ 신고기한 이내 납부할 세액
+  drawTaxCell(191.3, 207.1, fmtAmount(computedTax), true); // ㊱ 충당후 납부할 세액
+
+  // 하단 작성일 & 신고인
+  drawInBox(p2, today[0], { x0: 96, x1: 126, yBottom: 130, yTop: 141 }, fonts, { align: 'right', fontSize: 8.5 });
+  drawInBox(p2, String(Number(today[1])), { x0: 138, x1: 157, yBottom: 130, yTop: 141 }, fonts, {
+    align: 'right',
+    fontSize: 8.5,
+  });
+  drawInBox(p2, String(Number(today[2])), { x0: 169, x1: 189, yBottom: 130, yTop: 141 }, fonts, {
+    align: 'right',
+    fontSize: 8.5,
+  });
+  drawInBox(p2, ownerName, { x0: 390, x1: 480, yBottom: 130, yTop: 141 }, fonts, {
+    align: 'center',
+    fontSize: 9,
+    bold: true,
+  });
+
+  // --- Page 3: 제9쪽 ❼ 사업소득명세서 (1열: x 188.1..277.1) ---
+  const p3Col = (yBottom: number, yTop: number, text: string, align: 'center' | 'right' = 'center', bold = false) => {
+    drawInBox(p3, text, { x0: 188.5, x1: 276.5, yBottom, yTop }, fonts, {
+      align,
+      fontSize: 8,
+      minFontSize: 5.5,
+      paddingX: 3,
+      bold,
+    });
+  };
+  p3Col(742.2, 759.0, '40'); // ① 소득구분코드 (부동산임대업 외 / 주택임대 포함)
+  p3Col(725.3, 742.2, '1'); // ② 일련번호
+  drawInBox(p3, '1', { x0: 188.5, x1: 231.2, yBottom: 678.9, yTop: 696.9 }, fonts, { align: 'center', fontSize: 8 });
+  p3Col(660.6, 678.9, companyName, 'center', true); // ④ 상호
+  p3Col(642.1, 660.6, bizRegNo); // ⑤ 사업자등록번호
+  p3Col(623.7, 642.1, isSimplified ? '2 (간편장부)' : '1 (복식부기)'); // ⑥ 기장의무
+  p3Col(605.2, 623.7, isSimplified ? '20' : canSelfAdjust ? '11' : '12'); // ⑦ 신고유형코드
+  p3Col(568.4, 586.9, fmtAmount(grossRev), 'right'); // ⑨ 총수입금액
+  p3Col(550.0, 568.4, fmtAmount(totalExp), 'right'); // ⑩ 필요경비
+  p3Col(531.5, 550.0, fmtAmount(taxableIncome), 'right', true); // ⑪ 소득금액
+  p3Col(513.2, 531.5, fmtPeriodDot(ctx.periodStart)); // ⑫ 과세기간개시일
+  p3Col(494.7, 513.2, fmtPeriodDot(ctx.periodEnd)); // ⑬ 과세기간종료일
+
+  // --- Page 4: 제13쪽 ❾ 종합소득금액명세서 ---
+  // 부동산임대업 외의 사업소득금액(주택임대업 포함): y 516.4..542.2
+  drawInBox(p4, fmtAmount(taxableIncome), { x0: 156.0, x1: 223.2, yBottom: 516.4, yTop: 542.2 }, fonts, {
+    align: 'right',
+    fontSize: 7.8,
+    minFontSize: 5.5,
+  });
+  drawInBox(p4, fmtAmount(taxableIncome), { x0: 458.5, x1: 537.0, yBottom: 516.4, yTop: 542.2 }, fonts, {
+    align: 'right',
+    fontSize: 7.8,
+    minFontSize: 5.5,
+  });
+  // 합계 (종합소득금액): y 419.9..445.0
+  drawInBox(p4, fmtAmount(taxableIncome), { x0: 156.0, x1: 223.2, yBottom: 419.9, yTop: 445.0 }, fonts, {
+    align: 'right',
+    fontSize: 8,
+    minFontSize: 5.5,
+    bold: true,
+  });
+  drawInBox(p4, fmtAmount(taxableIncome), { x0: 458.5, x1: 537.0, yBottom: 419.9, yTop: 445.0 }, fonts, {
+    align: 'right',
+    fontSize: 8,
+    minFontSize: 5.5,
+    bold: true,
+  });
+
+  // --- Page 5: 제15쪽 ⓫ 소득공제명세서 ---
+  drawInBox(p5, fmtAmount(basicDeduction), { x0: 205.8, x1: 295.4, yBottom: 681.2, yTop: 709.5 }, fonts, {
+    align: 'right',
+    fontSize: 8.5,
+  }); // ① 본인
+  drawInBox(p5, fmtAmount(basicDeduction), { x0: 205.8, x1: 295.4, yBottom: 480.3, yTop: 511.7 }, fonts, {
+    align: 'right',
+    fontSize: 8.5,
+    bold: true,
+  }); // ⑧ 인적공제계
+  drawInBox(p5, fmtAmount(basicDeduction), { x0: 194.2, x1: 299.2, yBottom: 85.1, yTop: 114.8 }, fonts, {
+    align: 'right',
+    fontSize: 8.8,
+    bold: true,
+  }); // ㉒ 소득공제 합계
+  // ⑯ 인적공제대상자 명세 Row 1 (본인)
+  drawInBox(p5, '0', { x0: 28.5, x1: 48.5, yBottom: 409.0, yTop: 421.7 }, fonts, { align: 'center', fontSize: 7.5 });
+  drawInBox(p5, ownerName, { x0: 49.0, x1: 93.5, yBottom: 409.0, yTop: 421.7 }, fonts, { align: 'center', fontSize: 7.5 });
+  drawInBox(p5, '1', { x0: 94.0, x1: 115.5, yBottom: 409.0, yTop: 421.7 }, fonts, { align: 'center', fontSize: 7.5 });
+
+  return pdfDoc;
+}
+
 async function buildFilledFormDocument(
   formId: OfficialNtsFormId,
   ctx: OfficialNtsFillContext
 ): Promise<PDFDocument> {
   const loader = ctx.assetLoader ?? defaultBrowserAssetLoader;
   switch (formId) {
+    case 'form_40_1':
+      return fillForm40_1(ctx, loader);
     case 'form_40_6':
       return fillForm40_6(ctx, loader);
     case 'form_40_7':
@@ -1002,11 +1258,13 @@ export async function generateOfficialNtsPackagePdfBytes(
   const isSimplified = ctx.obligation.regime === 'simplified';
   const defaultForms: OfficialNtsFormId[] = isSimplified
     ? [
+        'form_40_1',
         'form_74',
         ...(ctx.supplementalForms.form16.rows.length > 0 ? (['form_16'] as OfficialNtsFormId[]) : []),
         'form_40_5',
       ]
     : [
+        'form_40_1',
         'form_40_6',
         'form_40_7',
         'form_40_8',

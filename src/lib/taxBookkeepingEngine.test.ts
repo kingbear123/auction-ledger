@@ -572,22 +572,37 @@ describe('Korean Tax Bookkeeping & Double-Entry Accounting Engine', () => {
     return { doubleCtx: makeCtx('demo-biz-1'), simpleCtx: makeCtx('demo-biz-2') };
   };
 
-  test('NTS-5a: Official untouched 2026 NTS PDF overlay engine fills all 8 individual statutory forms cleanly', async () => {
+  test('NTS-5a: Official untouched 2026 NTS PDFs (40(1), 40-6, 40-7, 40-8) fill cleanly', async () => {
     const { generateOfficialNtsPdfBytes, OFFICIAL_NTS_FORMS } = await import('./ntsOfficialPdfFiller');
-    expect(OFFICIAL_NTS_FORMS.length).toBe(8);
+    expect(OFFICIAL_NTS_FORMS.length).toBe(9);
+    const { doubleCtx } = await createOfficialPdfTestContext();
+
+    const expectedPages: [OfficialNtsFormId, number][] = [
+      ['form_40_1', 5],
+      ['form_40_6', 2],
+      ['form_40_7', 2],
+      ['form_40_8', 1],
+    ];
+    for (const [formId, pages] of expectedPages) {
+      const res = await generateOfficialNtsPdfBytes(formId, doubleCtx);
+      expect(res.pageCount).toBe(pages);
+      expect(res.bytes.byteLength).toBeGreaterThan(50_000);
+      expect(String.fromCharCode(...res.bytes.slice(0, 5))).toBe('%PDF-');
+      expect(res.filename.endsWith('.pdf')).toBe(true);
+    }
+  });
+
+  test('NTS-5b: Official untouched 2026 NTS PDFs (47, 52(2), 16, 40-5, 74) fill cleanly', async () => {
+    const { generateOfficialNtsPdfBytes } = await import('./ntsOfficialPdfFiller');
     const { doubleCtx, simpleCtx } = await createOfficialPdfTestContext();
 
     const expectedPages: [OfficialNtsFormId, OfficialNtsFillContext, number][] = [
-      ['form_40_6', doubleCtx, 2],
-      ['form_40_7', doubleCtx, 2],
-      ['form_40_8', doubleCtx, 1],
       ['form_47', doubleCtx, 1],
       ['form_52', doubleCtx, 2],
       ['form_16', doubleCtx, 5],
       ['form_40_5', doubleCtx, 3],
       ['form_74', simpleCtx, 4],
     ];
-
     for (const [formId, ctx, pages] of expectedPages) {
       const res = await generateOfficialNtsPdfBytes(formId, ctx);
       expect(res.pageCount).toBe(pages);
@@ -597,12 +612,13 @@ describe('Korean Tax Bookkeeping & Double-Entry Accounting Engine', () => {
     }
   });
 
-  test('NTS-5b: Official untouched NTS merged filing packages bundle double-entry (16p) and simplified (7p) PDFs', async () => {
+  test('NTS-5c: Official untouched NTS merged double-entry filing package (21 pages)', async () => {
     const { generateOfficialNtsPackagePdfBytes } = await import('./ntsOfficialPdfFiller');
-    const { doubleCtx, simpleCtx } = await createOfficialPdfTestContext();
+    const { doubleCtx } = await createOfficialPdfTestContext();
 
     const doublePkg = await generateOfficialNtsPackagePdfBytes(doubleCtx);
     expect(doublePkg.includedForms).toEqual([
+      'form_40_1',
       'form_40_6',
       'form_40_7',
       'form_40_8',
@@ -611,12 +627,17 @@ describe('Korean Tax Bookkeeping & Double-Entry Accounting Engine', () => {
       'form_16',
       'form_40_5',
     ]);
-    expect(doublePkg.pageCount).toBe(2 + 2 + 1 + 1 + 2 + 5 + 3);
+    expect(doublePkg.pageCount).toBe(5 + 2 + 2 + 1 + 1 + 2 + 5 + 3);
     expect(String.fromCharCode(...doublePkg.bytes.slice(0, 5))).toBe('%PDF-');
+  });
+
+  test('NTS-5d: Official untouched NTS merged simplified filing package (12 pages)', async () => {
+    const { generateOfficialNtsPackagePdfBytes } = await import('./ntsOfficialPdfFiller');
+    const { simpleCtx } = await createOfficialPdfTestContext();
 
     const simplePkg = await generateOfficialNtsPackagePdfBytes(simpleCtx);
-    expect(simplePkg.includedForms).toEqual(['form_74', 'form_40_5']);
-    expect(simplePkg.pageCount).toBe(4 + 3);
+    expect(simplePkg.includedForms).toEqual(['form_40_1', 'form_74', 'form_40_5']);
+    expect(simplePkg.pageCount).toBe(5 + 4 + 3);
     expect(String.fromCharCode(...simplePkg.bytes.slice(0, 5))).toBe('%PDF-');
   });
 });
