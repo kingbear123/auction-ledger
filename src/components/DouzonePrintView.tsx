@@ -7,6 +7,7 @@ import {
   type DoubleEntryPackage,
   type NtsTaxAdjustmentFormsPackage,
   type SelfFilingSummary,
+  type StatutorySupplementalFormsPackage,
 } from '../lib/taxBookkeepingEngine';
 
 export type DouzoneDocKey =
@@ -17,6 +18,9 @@ export type DouzoneDocKey =
   | 'cost_statement'
   | 'trial_balance'
   | 'tax_adjustment'
+  | 'form16'
+  | 'form40_5'
+  | 'form74'
   | 'general_ledger';
 
 interface DouzonePrintViewProps {
@@ -27,6 +31,7 @@ interface DouzonePrintViewProps {
   selfSummary: SelfFilingSummary;
   doubleEntry: DoubleEntryPackage;
   ntsForms: NtsTaxAdjustmentFormsPackage;
+  supplementalForms: StatutorySupplementalFormsPackage;
   busy: boolean;
   onDownloadExcel: () => void;
 }
@@ -50,6 +55,7 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
   selfSummary,
   doubleEntry,
   ntsForms,
+  supplementalForms,
   busy,
   onDownloadExcel,
 }) => {
@@ -57,16 +63,22 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
   const [selectedLedgerAccount, setSelectedLedgerAccount] = useState<string>('all');
 
   const isCorporate = profile?.businessType === 'corporate' || profile?.businessType === 'corporate_exempt';
+  const isSimplifiedRegime = obligation.regime === 'simplified';
   const companyName = profile?.businessName || '미입력 사업자';
   const ownerName = profile?.ownerName || '미입력';
   const bizRegNo = profile?.bizRegNo || '000-00-00000';
   const periodYear = (periodEnd || periodStart || String(new Date().getFullYear())).slice(0, 4);
   const printDate = new Date().toISOString().slice(0, 10);
 
-  const shouldShow = (key: Exclude<DouzoneDocKey, 'all'>) =>
-    selectedDoc === 'all' || selectedDoc === key;
+  const shouldShow = (key: Exclude<DouzoneDocKey, 'all'>) => {
+    if (selectedDoc !== 'all') return selectedDoc === key;
+    if (key === 'general_ledger') return false; // 계정별원장은 분량이 커서 개별 선택 시 출력 (필요시 탭 선택)
+    if (key === 'form74') return isSimplifiedRegime;
+    if (key === 'form16') return supplementalForms.form16.rows.length > 0;
+    return true;
+  };
 
-  // Side-by-side rows for authentic Douzone T-Account Balance Sheet (계정식 표준대차대조표)
+  // Side-by-side rows for official [별지 제40호의6서식] 표준재무상태표 (01~91)
   const tBalanceSheetRows = useMemo(() => {
     const cls = doubleEntry.balanceSheet.classified;
     type SideRow = {
@@ -78,20 +90,26 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
     };
 
     const left: SideRow[] = [];
-    left.push({ kind: 'major', label: 'Ⅰ. 유 동 자 산', total: cls.currentAssetsTotal });
-    left.push({ kind: 'minor', label: '  (1) 당 좌 자 산', total: cls.quickAssetsTotal });
+    left.push({ kind: 'major', code: '01', label: 'Ⅰ. 유 동 자 산', total: cls.currentAssetsTotal });
+    left.push({ kind: 'minor', code: '02', label: '  1. 당 좌 자 산', total: cls.quickAssetsTotal });
     for (const l of cls.quickAssets) {
       left.push({ kind: 'item', code: l.ntsCode, label: `    ${l.accountName}`, detail: l.endingAmount });
     }
     if (cls.inventoryAssets.length > 0) {
-      left.push({ kind: 'minor', label: '  (2) 재 고 자 산', total: cls.inventoryAssetsTotal });
+      left.push({ kind: 'minor', code: '18', label: '  2. 재 고 자 산', total: cls.inventoryAssetsTotal });
       for (const l of cls.inventoryAssets) {
-        left.push({ kind: 'item', code: l.ntsCode, label: `    ${l.accountName}`, detail: l.endingAmount });
+        const officialSuffix = l.accountCode === '146' ? ' [완성건물]' : '';
+        left.push({
+          kind: 'item',
+          code: l.ntsCode,
+          label: `    ${l.accountName}${officialSuffix}`,
+          detail: l.endingAmount,
+        });
       }
     }
-    left.push({ kind: 'major', label: 'Ⅱ. 비 유 동 자 산', total: cls.nonCurrentAssetsTotal });
+    left.push({ kind: 'major', code: '29', label: 'Ⅱ. 비 유 동 자 산', total: cls.nonCurrentAssetsTotal });
     if (cls.tangibleAssets.length > 0) {
-      left.push({ kind: 'minor', label: '  (1) 유 형 자 산', total: cls.nonCurrentAssetsTotal });
+      left.push({ kind: 'minor', code: '38', label: '  2. 유 형 자 산', total: cls.nonCurrentAssetsTotal });
       for (const l of cls.tangibleAssets) {
         left.push({ kind: 'item', code: l.ntsCode, label: `    ${l.accountName}`, detail: l.endingAmount });
       }
@@ -100,7 +118,7 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
     }
 
     const right: SideRow[] = [];
-    right.push({ kind: 'major', label: 'Ⅰ. 유 동 부 채', total: cls.currentLiabilitiesTotal });
+    right.push({ kind: 'major', code: '63', label: 'Ⅰ. 유 동 부 채', total: cls.currentLiabilitiesTotal });
     if (cls.currentLiabilities.length > 0) {
       for (const l of cls.currentLiabilities) {
         right.push({ kind: 'item', code: l.ntsCode, label: `    ${l.accountName}`, detail: l.endingAmount });
@@ -108,7 +126,7 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
     } else {
       right.push({ kind: 'item', code: '-', label: '    (기말 유동부채 없음)', detail: 0 });
     }
-    right.push({ kind: 'major', label: 'Ⅱ. 비 유 동 부 채', total: cls.nonCurrentLiabilitiesTotal });
+    right.push({ kind: 'major', code: '73', label: 'Ⅱ. 비 유 동 부 채', total: cls.nonCurrentLiabilitiesTotal });
     if (cls.nonCurrentLiabilities.length > 0) {
       for (const l of cls.nonCurrentLiabilities) {
         right.push({ kind: 'item', code: l.ntsCode, label: `    ${l.accountName}`, detail: l.endingAmount });
@@ -118,18 +136,28 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
     }
     right.push({
       kind: 'subtotal',
-      code: '130',
-      label: '부 채 총 계',
+      code: '87',
+      label: '부 채 총 계 (Ⅰ+Ⅱ)',
       total: doubleEntry.balanceSheet.totalEndingLiabilities,
     });
-    right.push({ kind: 'major', label: 'Ⅲ. 자 본', total: cls.equityTotal });
-    for (const l of cls.equityItems) {
+    const pureCapitalTotal = cls.equityItems
+      .filter((l) => l.accountCode !== '375')
+      .reduce((s, l) => s + l.endingAmount, 0);
+    const netIncomeItem = cls.equityItems.find((l) => l.accountCode === '375');
+    right.push({ kind: 'major', code: '88', label: 'Ⅲ. 자 본 금 (순자본금)', total: pureCapitalTotal });
+    for (const l of cls.equityItems.filter((x) => x.accountCode !== '375')) {
       right.push({ kind: 'item', code: l.ntsCode, label: `    ${l.accountName}`, detail: l.endingAmount });
     }
     right.push({
+      kind: 'major',
+      code: '89',
+      label: 'Ⅳ. 당 기 순 손 익',
+      total: netIncomeItem ? netIncomeItem.endingAmount : doubleEntry.incomeStatement.netIncome,
+    });
+    right.push({
       kind: 'subtotal',
-      code: '150',
-      label: '자 본 총 계',
+      code: '90',
+      label: '자 본 총 계 (Ⅲ+Ⅳ)',
       total: doubleEntry.balanceSheet.totalEndingEquity,
     });
 
@@ -142,7 +170,7 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
       });
     }
     return pairs;
-  }, [doubleEntry.balanceSheet]);
+  }, [doubleEntry.balanceSheet, doubleEntry.incomeStatement.netIncome]);
 
   const filteredLedgerGroups = useMemo(() => {
     if (selectedLedgerAccount === 'all') return doubleEntry.generalLedgerByAccount;
@@ -153,14 +181,23 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
   const totalTaxWithLocal = ntsForms.section64.finalEstimatedTax + localIncomeTaxEstimate;
 
   const docTabs: { id: DouzoneDocKey; label: string }[] = [
-    { id: 'all', label: '전체 제출서류 일괄 (6종)' },
-    { id: 'filing_cover', label: isCorporate ? '1. 법인세 신고서 요약' : '1. 종소세 신고서(별지40호)' },
-    { id: 'balance_sheet', label: '2. 표준대차대조표(T자형)' },
-    { id: 'income_statement', label: '3. 표준손익계산서' },
-    { id: 'cost_statement', label: '4. 표준원가명세서' },
+    { id: 'all', label: '전체 제출서류 일괄' },
+    { id: 'filing_cover', label: isCorporate ? '1. 법인세 신고서' : '1. 종소세 [별지40호]' },
+    { id: 'balance_sheet', label: '2. 표준재무상태표 [40의6]' },
+    { id: 'income_statement', label: '3. 표준손익계산서 [40의7]' },
+    { id: 'cost_statement', label: '4. 분양원가명세서 [40의8]' },
     { id: 'trial_balance', label: '5. 합계잔액시산표' },
-    { id: 'tax_adjustment', label: '6. 세무조정(별지47·52호)' },
-    { id: 'general_ledger', label: '7. 계정별원장' },
+    { id: 'tax_adjustment', label: '6. 세무조정 [47·52호]' },
+    {
+      id: 'form16',
+      label: `7. 토지등매매차익 [별지16호]${supplementalForms.form16.rows.length > 0 ? ` (${supplementalForms.form16.rows.length})` : ''}`,
+    },
+    {
+      id: 'form40_5',
+      label: `8. 영수증수취 [40의5]${supplementalForms.form40_5.reportableCount > 0 ? ` (${supplementalForms.form40_5.reportableCount})` : ''}`,
+    },
+    { id: 'form74', label: '9. 간편장부 [별지74호]' },
+    { id: 'general_ledger', label: '10. 계정별원장' },
   ];
 
   const renderDocHeader = (params: {
@@ -224,9 +261,9 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
       <div className="card no-print" style={{ marginBottom: 16 }}>
         <div className="card-header" style={{ flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <h3 className="card-title">더존 Smart A 스타일 — 세무서 제출용 공식 신고서류 출력</h3>
+            <h3 className="card-title">국세청 2025/2026 법정 서식 — 더존 스타일 세무서 제출용 출력</h3>
             <p className="card-subtitle">
-              세무서 제출 및 홈택스 첨부용 법정 서식(<strong>표준대차대조표 · 표준손익계산서 · 표준원가명세서 · 합계잔액시산표 · 별지 47/52호 · 신고서 요약 · 계정별원장</strong>)을 A4 인쇄/PDF 및 서식 엑셀로 출력합니다.
+              국세청 공식 개정 서식(<strong>별지 제40호의6·7·8서식 · 별지 제16호 · 별지 제40호의5 · 별지 제47·52호 · 별지 제74호 · 합계잔액시산표 · 계정별원장</strong>)을 정확한 2자리 법정 코드로 A4 인쇄/PDF 및 엑셀 출력합니다.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -245,7 +282,7 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
               onClick={onDownloadExcel}
             >
               <FileSpreadsheet size={15} />
-              더존 양식 엑셀(.xlsx) 일괄 저장
+              국세청 법정서식 엑셀(.xlsx) 일괄 저장
             </button>
           </div>
         </div>
@@ -266,7 +303,7 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
 
         <div className="alert alert-info" style={{ marginBottom: 0, fontSize: 12.5 }}>
           <div>
-            <strong>PDF 저장 안내:</strong> 위 <strong>[A4 인쇄 / PDF]</strong> 버튼을 누른 뒤 인쇄 대상에서 <strong>&ldquo;PDF로 저장&rdquo;</strong>, 옵션에서 <strong>&ldquo;배경 그래픽&rdquo;</strong>을 켜면 더존 회계프로그램과 동일한 A4 공식 서식 PDF가 페이지별로 깔끔하게 저장됩니다.
+            <strong>국세청 공식 서식 기준 반영:</strong> 모든 표준재무상태표(<code>01~91</code>), 표준손익계산서(<code>01~99</code>), 3. 분양원가명세서(<code>01~54</code>) 코드는 <strong>국세청 2025.3.21. 개정 법정 서식</strong>과 1:1 일치합니다. <strong>[A4 인쇄 / PDF]</strong> → <strong>&ldquo;PDF로 저장&rdquo;</strong> + <strong>&ldquo;배경 그래픽&rdquo;</strong> 체크로 즉시 제출용 PDF를 생성하세요.
           </div>
         </div>
       </div>
@@ -412,14 +449,17 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
               </tbody>
             </table>
 
-            <div className="dz-section-title">4. 법정 첨부서류 편철 목록</div>
+            <div className="dz-section-title">4. 법정 첨부서류 편철 목록 (국세청 2025/2026 개정 서식)</div>
             <div className="dz-checklist-grid">
-              <span>☑ 표준대차대조표 (표준재무상태표)</span>
-              <span>☑ 표준손익계산서</span>
-              <span>☑ 표준원가명세서 (부동산 취득·공사원가)</span>
+              <span>☑ 표준재무상태표 [별지 제40호의6]</span>
+              <span>☑ 표준손익계산서 [별지 제40호의7]</span>
+              <span>☑ 분양원가명세서 [별지 제40호의8 3쪽]</span>
               <span>☑ 합계잔액시산표</span>
-              <span>☑ 소득금액조정합계표 (별지 제47호)</span>
-              <span>☑ 조정후 총수입금액 명세서 (별지 제52호)</span>
+              <span>☑ 소득금액조정합계표 [별지 제47호]</span>
+              <span>☑ 조정후 총수입금액명세서 [별지 제52호(2)]</span>
+              <span>{supplementalForms.form16.rows.length > 0 ? '☑' : '☐'} 토지등 매매차익 예정신고서 [별지 제16호]</span>
+              <span>☑ 영수증수취명세서 [별지 제40호의5]</span>
+              <span>{isSimplifiedRegime ? '☑' : '☐'} 간편장부소득금액계산서 [별지 제74호]</span>
             </div>
 
             <div className="dz-sign-footer">
@@ -437,25 +477,25 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* 2. 표준대차대조표 (계정식 좌우 2단 T자형 · 더존 Smart A 정통 양식)     */}
+      {/* 2. 표준재무상태표 [별지 제40호의6서식] (01~91 · 계정식 좌우 2단 T자형) */}
       {/* ===================================================================== */}
       {shouldShow('balance_sheet') && (
         <section className="dz-sheet-scroll">
           <article className="dz-sheet dz-page-break">
             {renderDocHeader({
               formBadge: isCorporate
-                ? '[법인세법 시행규칙 별지 제3호의2서식(1)]'
-                : '[소득세법 시행규칙 별지 제40호서식 부표 · 표준대차대조표]',
-              title: '표 준 대 차 대 조 표 (표 준 재 무 상 태 표)',
-              periodLine: `${fmtDateKorean(periodEnd)} 현재 (계정식 · 자산 = 부채 + 자본)`,
+                ? '[법인세법 시행규칙 별지 제3호의2서식(1) · 표준재무상태표]'
+                : '[소득세법 시행규칙 별지 제40호의6서식 · 표준재무상태표 (일반법인 외)]',
+              title: '표 준 재 무 상 태 표 (표 준 대 차 대 조 표)',
+              periodLine: `${fmtDateKorean(periodEnd)} 현재 (국세청 법정 코드 01~91 · 자산 = 부채 + 자본)`,
               showApprovalBox: true,
             })}
 
             <table className="dz-table dz-t-bs">
               <thead>
                 <tr>
-                  <th colSpan={4} style={{ width: '50%' }}>자 산 (차 변)</th>
-                  <th colSpan={4} style={{ width: '50%' }}>부 채 및 자 본 (대 변)</th>
+                  <th colSpan={4} style={{ width: '50%' }}>자 산 (앞쪽 · 01~62)</th>
+                  <th colSpan={4} style={{ width: '50%' }}>부 채 및 자 본 (뒤쪽 · 63~91)</th>
                 </tr>
                 <tr>
                   <th style={{ width: '6%' }}>코드</th>
@@ -497,16 +537,16 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
                   </tr>
                 ))}
 
-                {/* Grand Total Row with Double Underline */}
+                {/* Grand Total Row with Double Underline (Official codes 62 & 91) */}
                 <tr className="dz-totalrow">
-                  <td className="dz-center tabular">090</td>
-                  <td className="dz-bold">자 산 총 계</td>
+                  <td className="dz-center tabular">62</td>
+                  <td className="dz-bold">자 산 총 계 (Ⅰ+Ⅱ)</td>
                   <td />
                   <td className="dz-num tabular dz-bold dz-double-underline">
                     {fmtNum(doubleEntry.balanceSheet.totalEndingAssets)}
                   </td>
-                  <td className="dz-center tabular dz-mid-border">155</td>
-                  <td className="dz-bold">부 채 와 자 본 총 계</td>
+                  <td className="dz-center tabular dz-mid-border">91</td>
+                  <td className="dz-bold">부 채 및 자 본 총 계</td>
                   <td />
                   <td className="dz-num tabular dz-bold dz-double-underline">
                     {fmtNum(
@@ -519,8 +559,8 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
             </table>
 
             <div className="dz-footnote">
-              ※ 기초 자산총계 {fmtNum(doubleEntry.balanceSheet.totalOpeningAssets)}원 · 기초 부채총계{' '}
-              {fmtNum(doubleEntry.balanceSheet.totalOpeningLiabilities)}원 · 기초 자본총계{' '}
+              ※ [별지 제40호의6서식] 작성방법 제6호에 따라 판매용 주거용·비주거용 부동산(재고자산)은 <strong>26번 「완성건물」</strong>에 기재합니다. | 기초 자산 {fmtNum(doubleEntry.balanceSheet.totalOpeningAssets)}원 · 기초 부채{' '}
+              {fmtNum(doubleEntry.balanceSheet.totalOpeningLiabilities)}원 · 기초 자본{' '}
               {fmtNum(doubleEntry.balanceSheet.totalOpeningEquity)}원 | 대차 검증:{' '}
               <strong>{doubleEntry.balanceSheet.isEndingBsBalanced ? '일치 (차액 0원)' : '검토 필요'}</strong>
             </div>
@@ -529,17 +569,17 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* 3. 표준손익계산서 (보고식 다단계 · 2열 금액란 · 더존 Smart A 양식)     */}
+      {/* 3. 표준손익계산서 [별지 제40호의7서식] <개정 2025. 3. 21.> (01~99)     */}
       {/* ===================================================================== */}
       {shouldShow('income_statement') && (
         <section className="dz-sheet-scroll">
           <article className="dz-sheet dz-page-break">
             {renderDocHeader({
               formBadge: isCorporate
-                ? '[법인세법 시행규칙 별지 제3호의2서식(2)]'
-                : '[소득세법 시행규칙 별지 제40호서식 부표 · 표준손익계산서]',
+                ? '[법인세법 시행규칙 별지 제3호의2서식(2) · 표준손익계산서]'
+                : '[소득세법 시행규칙 별지 제40호의7서식 <개정 2025. 3. 21.> · 표준손익계산서]',
               title: '표 준 손 익 계 산 서',
-              periodLine: `당기 : ${fmtDateKorean(periodStart)} ~ ${fmtDateKorean(periodEnd)}`,
+              periodLine: `당기 : ${fmtDateKorean(periodStart)} ~ ${fmtDateKorean(periodEnd)} (국세청 법정 코드 01~99)`,
               showApprovalBox: true,
             })}
 
@@ -554,9 +594,9 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {/* Ⅰ. 매출액 */}
+                {/* 01 Ⅰ. 매출액 */}
                 <tr className="dz-subrow">
-                  <td className="dz-center tabular">01~04</td>
+                  <td className="dz-center tabular">01</td>
                   <td />
                   <td className="dz-bold">Ⅰ. 매 출 액</td>
                   <td />
@@ -568,58 +608,80 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
                     <tr key={`dz_is_rev_${l.accountCode}`}>
                       <td className="dz-center tabular">{l.ntsCode}</td>
                       <td className="dz-center tabular">{l.accountCode}</td>
-                      <td>&nbsp;&nbsp;&nbsp;&nbsp;{l.accountName}</td>
+                      <td>
+                        &nbsp;&nbsp;&nbsp;&nbsp;
+                        {l.ntsCode === '05' ? '4. 분양수입 — ' : l.ntsCode === '06' ? '5. 임대수입 — ' : ''}
+                        {l.accountName}
+                      </td>
                       <td className="dz-num tabular">{fmtNum(l.amount)}</td>
                       <td />
                     </tr>
                   ))}
 
-                {/* Ⅱ. 매출원가 (기초재고 + 당기매입 - 기말재고 내장) */}
+                {/* 09 Ⅱ. 매출원가 -> 15 2. 제조·공사·분양·기타원가 (16~18) */}
                 <tr className="dz-subrow">
-                  <td className="dz-center tabular">10</td>
+                  <td className="dz-center tabular">09</td>
                   <td className="dz-center tabular">451</td>
-                  <td className="dz-bold">Ⅱ. 매 출 원 가 (표준원가명세서 연동)</td>
+                  <td className="dz-bold">Ⅱ. 매 출 원 가</td>
+                  <td />
+                  <td className="dz-num tabular dz-bold">{fmtNum(doubleEntry.incomeStatement.totalCogs)}</td>
+                </tr>
+                <tr className="dz-subrow">
+                  <td className="dz-center tabular">15</td>
+                  <td />
+                  <td className="dz-bold">&nbsp;&nbsp;2. 제조 · 공사 · 분양 · 기타원가</td>
                   <td />
                   <td className="dz-num tabular dz-bold">{fmtNum(doubleEntry.incomeStatement.totalCogs)}</td>
                 </tr>
                 <tr>
-                  <td className="dz-center tabular">10-1</td>
+                  <td className="dz-center tabular">16</td>
                   <td />
-                  <td>&nbsp;&nbsp;&nbsp;&nbsp;1. 기초 상품(판매용부동산) 재고액</td>
+                  <td>&nbsp;&nbsp;&nbsp;&nbsp;① 기초재고액 (기초 판매용부동산 · 완성건물)</td>
                   <td className="dz-num tabular">{fmtNum(doubleEntry.incomeStatement.cogsSchedule.openingInventory)}</td>
                   <td />
                 </tr>
                 <tr>
-                  <td className="dz-center tabular">10-2</td>
+                  <td className="dz-center tabular">17</td>
                   <td />
-                  <td>&nbsp;&nbsp;&nbsp;&nbsp;2. 당기 매입 · 취득 및 공사원가</td>
+                  <td>&nbsp;&nbsp;&nbsp;&nbsp;② 당기총원가 (별지 제40호의8 3.분양원가명세서 54번 연동)</td>
                   <td className="dz-num tabular">
                     {fmtNum(doubleEntry.incomeStatement.cogsSchedule.currentInventoryAcquisitions)}
                   </td>
                   <td />
                 </tr>
                 <tr>
-                  <td className="dz-center tabular">10-3</td>
+                  <td className="dz-center tabular">18</td>
                   <td />
-                  <td>&nbsp;&nbsp;&nbsp;&nbsp;3. 기말 상품(판매용부동산) 재고액 (-)</td>
+                  <td>&nbsp;&nbsp;&nbsp;&nbsp;③ 기말재고액 (미매도 완성건물 재고) (-)</td>
                   <td className="dz-num tabular">
                     ({fmtNum(doubleEntry.incomeStatement.cogsSchedule.endingInventory)})
                   </td>
                   <td />
                 </tr>
+                {doubleEntry.incomeStatement.cogsSchedule.otherDisposedAssetCost > 0 && (
+                  <tr>
+                    <td className="dz-center tabular">19</td>
+                    <td />
+                    <td>&nbsp;&nbsp;&nbsp;&nbsp;④ 타계정대체액 (고정자산 처분원가 포함)</td>
+                    <td className="dz-num tabular">
+                      {fmtNum(doubleEntry.incomeStatement.cogsSchedule.otherDisposedAssetCost)}
+                    </td>
+                    <td />
+                  </tr>
+                )}
 
-                {/* Ⅲ. 매출총이익 */}
+                {/* 20 Ⅲ. 매출총이익 */}
                 <tr className="dz-subrow">
                   <td className="dz-center tabular">20</td>
                   <td />
-                  <td className="dz-bold">Ⅲ. 매 출 총 이 익 (Ⅰ - Ⅱ)</td>
+                  <td className="dz-bold">Ⅲ. 매 출 총 이 익 (Ⅰ － Ⅱ)</td>
                   <td />
                   <td className="dz-num tabular dz-bold">{fmtNum(doubleEntry.incomeStatement.grossProfit)}</td>
                 </tr>
 
-                {/* Ⅳ. 판매비와관리비 */}
+                {/* 21 Ⅳ. 판매비와관리비 */}
                 <tr className="dz-subrow">
-                  <td className="dz-center tabular">30~59</td>
+                  <td className="dz-center tabular">21</td>
                   <td />
                   <td className="dz-bold">Ⅳ. 판 매 비 와 관 리 비</td>
                   <td />
@@ -637,18 +699,18 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
                     </tr>
                   ))}
 
-                {/* Ⅴ. 영업이익 */}
+                {/* 62 Ⅴ. 영업손익 */}
                 <tr className="dz-subrow">
-                  <td className="dz-center tabular">60</td>
+                  <td className="dz-center tabular">62</td>
                   <td />
-                  <td className="dz-bold">Ⅴ. 영 업 이 익 (Ⅲ - Ⅳ)</td>
+                  <td className="dz-bold">Ⅴ. 영 업 손 익 (Ⅲ － Ⅳ)</td>
                   <td />
                   <td className="dz-num tabular dz-bold">{fmtNum(doubleEntry.incomeStatement.operatingProfit)}</td>
                 </tr>
 
-                {/* Ⅵ. 영업외수익 */}
+                {/* 63 Ⅵ. 영업외수익 */}
                 <tr className="dz-subrow">
-                  <td className="dz-center tabular">61~69</td>
+                  <td className="dz-center tabular">63</td>
                   <td />
                   <td className="dz-bold">Ⅵ. 영 업 외 수 익</td>
                   <td />
@@ -668,9 +730,9 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
                     </tr>
                   ))}
 
-                {/* Ⅶ. 영업외비용 */}
+                {/* 81 Ⅶ. 영업외비용 */}
                 <tr className="dz-subrow">
-                  <td className="dz-center tabular">71~79</td>
+                  <td className="dz-center tabular">81</td>
                   <td />
                   <td className="dz-bold">Ⅶ. 영 업 외 비 용</td>
                   <td />
@@ -690,11 +752,11 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
                     </tr>
                   ))}
 
-                {/* Ⅷ. 당기순이익 */}
+                {/* 99 Ⅷ. 당기순손익 */}
                 <tr className="dz-totalrow">
                   <td className="dz-center tabular">99</td>
                   <td className="dz-center tabular">375</td>
-                  <td className="dz-bold">Ⅷ. 당 기 순 이 익 (Ⅴ + Ⅵ - Ⅶ)</td>
+                  <td className="dz-bold">Ⅷ. 당 기 순 손 익 (Ⅴ ＋ Ⅵ － Ⅶ)</td>
                   <td />
                   <td className="dz-num tabular dz-bold dz-double-underline">
                     {fmtNum(doubleEntry.incomeStatement.netIncome)}
@@ -702,128 +764,206 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
                 </tr>
               </tbody>
             </table>
+            <div className="dz-footnote">
+              ※ [별지 제40호의7서식] 작성방법 제9호에 따라 <strong>17번 ② 당기총원가</strong>는 [별지 제40호의8서식] 제3쪽 3. 분양원가명세서의 <strong>54번 Ⅺ. 당기완성주택 등 공사비</strong> 금액과 일치합니다.
+            </div>
           </article>
         </section>
       )}
 
       {/* ===================================================================== */}
-      {/* 4. 표준원가명세서 (부동산매매 · 취득 · 공사원가명세서)                 */}
+      {/* 4. 표준원가명세서 — 제3쪽 3. 분양원가 명세서 [별지 제40호의8서식]       */}
       {/* ===================================================================== */}
-      {shouldShow('cost_statement') && (
-        <section className="dz-sheet-scroll">
-          <article className="dz-sheet dz-page-break">
-            {renderDocHeader({
-              formBadge: '[소득세법 시행규칙 별지 제40호서식 부속 · 표준원가명세서]',
-              title: '표 준 원 가 명 세 서 (부동산 매매 · 취득 · 공사원가)',
-              periodLine: `당기 : ${fmtDateKorean(periodStart)} ~ ${fmtDateKorean(periodEnd)}`,
-              showApprovalBox: true,
-            })}
+      {shouldShow('cost_statement') && (() => {
+        const pcs = doubleEntry.costStatement.parcelCostSchedule;
+        return (
+          <section className="dz-sheet-scroll">
+            <article className="dz-sheet dz-page-break">
+              {renderDocHeader({
+                formBadge: '[소득세법 시행규칙 별지 제40호의8서식 <개정 2025. 3. 21.> 제3쪽]',
+                title: '3. 분 양 원 가 명 세 서 (건설업 및 부동산매매업)',
+                periodLine: `당기 : ${fmtDateKorean(periodStart)} ~ ${fmtDateKorean(periodEnd)} (국세청 법정 코드 01~54)`,
+                showApprovalBox: true,
+              })}
 
-            <table className="dz-table">
-              <thead>
-                <tr>
-                  <th style={{ width: '9%' }}>항목번호</th>
-                  <th style={{ width: '43%' }}>원 가 과 목</th>
-                  <th style={{ width: '18%' }}>세부 금액 (원)</th>
-                  <th style={{ width: '18%' }}>합계 금액 (원)</th>
-                  <th style={{ width: '12%' }}>비고</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr className="dz-subrow">
-                  <td className="dz-center tabular">Ⅰ</td>
-                  <td className="dz-bold">기초 판매용부동산(재고자산) 원가</td>
-                  <td />
-                  <td className="dz-num tabular dz-bold">{fmtNum(doubleEntry.costStatement.openingInventory)}</td>
-                  <td>전기 이월</td>
-                </tr>
-                <tr className="dz-subrow">
-                  <td className="dz-center tabular">Ⅱ</td>
-                  <td className="dz-bold">당기 취득 및 상품화(공사) 총원가</td>
-                  <td />
-                  <td className="dz-num tabular dz-bold">{fmtNum(doubleEntry.costStatement.totalCurrentCost)}</td>
-                  <td>당기 발생</td>
-                </tr>
-                {doubleEntry.costStatement.currentCostLines.map((cl) => (
-                  <tr key={`cs_${cl.itemNo}`}>
-                    <td className="dz-center tabular">{cl.itemNo}</td>
-                    <td>&nbsp;&nbsp;&nbsp;&nbsp;{cl.label}</td>
-                    <td className="dz-num tabular">{fmtNum(cl.amount)}</td>
-                    <td />
-                    <td style={{ fontSize: 11 }}>{cl.note}</td>
-                  </tr>
-                ))}
-                <tr className="dz-subrow">
-                  <td className="dz-center tabular">Ⅲ</td>
-                  <td className="dz-bold">합 계 (Ⅰ + Ⅱ)</td>
-                  <td />
-                  <td className="dz-num tabular dz-bold">{fmtNum(doubleEntry.costStatement.totalAvailableCost)}</td>
-                  <td>판매가능원가</td>
-                </tr>
-                <tr>
-                  <td className="dz-center tabular">Ⅳ</td>
-                  <td className="dz-bold">기말 판매용부동산(재고자산) 원가 (-)</td>
-                  <td />
-                  <td className="dz-num tabular dz-bold">({fmtNum(doubleEntry.costStatement.endingInventory)})</td>
-                  <td>미매도 보유분</td>
-                </tr>
-                {doubleEntry.costStatement.otherDisposedAssetCost > 0 && (
+              <table className="dz-table">
+                <thead>
                   <tr>
-                    <td className="dz-center tabular">Ⅳ-2</td>
-                    <td>기타 처분 고정자산 원가 (+)</td>
-                    <td />
-                    <td className="dz-num tabular">{fmtNum(doubleEntry.costStatement.otherDisposedAssetCost)}</td>
-                    <td>건물·토지 처분</td>
+                    <th style={{ width: '9%' }}>코드번호</th>
+                    <th style={{ width: '43%' }}>계 정 과 목</th>
+                    <th style={{ width: '18%' }}>세부 금액 (원)</th>
+                    <th style={{ width: '18%' }}>합계 금액 (원)</th>
+                    <th style={{ width: '12%' }}>매핑 내역</th>
                   </tr>
-                )}
-                <tr className="dz-totalrow">
-                  <td className="dz-center tabular">Ⅴ</td>
-                  <td className="dz-bold">당 기 매 출 원 가 (Ⅲ - Ⅳ · 표준손익계산서 Ⅱ와 일치)</td>
-                  <td />
-                  <td className="dz-num tabular dz-bold dz-double-underline">
-                    {fmtNum(doubleEntry.costStatement.costOfGoodsSold)}
-                  </td>
-                  <td><strong>손익계산서 연동</strong></td>
-                </tr>
-              </tbody>
-            </table>
-
-            {doubleEntry.costStatement.propertyRows.length > 0 && (
-              <>
-                <div className="dz-section-title">부속명세 : 판매용부동산 물건별 취득·공사원가 현황</div>
-                <table className="dz-table">
-                  <thead>
+                </thead>
+                <tbody>
+                  <tr className="dz-subrow">
+                    <td className="dz-center tabular">01</td>
+                    <td className="dz-bold">Ⅰ. 재 료 비</td>
+                    <td />
+                    <td className="dz-num tabular dz-bold">{fmtNum(pcs.materialCost)}</td>
+                    <td>건설용지·매입</td>
+                  </tr>
+                  <tr>
+                    <td className="dz-center tabular">02</td>
+                    <td className="dz-bold">&nbsp;&nbsp;1. 건설용지비 (부동산 매입원가)</td>
+                    <td />
+                    <td className="dz-num tabular">{fmtNum(pcs.materialCost)}</td>
+                    <td />
+                  </tr>
+                  <tr>
+                    <td className="dz-center tabular">03</td>
+                    <td>&nbsp;&nbsp;&nbsp;&nbsp;① 기초재고액</td>
+                    <td className="dz-num tabular">{fmtNum(pcs.landOpening)}</td>
+                    <td />
+                    <td />
+                  </tr>
+                  <tr>
+                    <td className="dz-center tabular">04</td>
+                    <td>&nbsp;&nbsp;&nbsp;&nbsp;② 당기매입액 (경매 낙찰가 · 공매 · 일반매매 대금)</td>
+                    <td className="dz-num tabular">{fmtNum(pcs.landAcquisitions)}</td>
+                    <td />
+                    <td>낙찰가/잔금</td>
+                  </tr>
+                  <tr>
+                    <td className="dz-center tabular">05</td>
+                    <td>&nbsp;&nbsp;&nbsp;&nbsp;③ 기말재고액 (-)</td>
+                    <td className="dz-num tabular">{fmtNum(pcs.landEnding)}</td>
+                    <td />
+                    <td />
+                  </tr>
+                  <tr className="dz-subrow">
+                    <td className="dz-center tabular">11</td>
+                    <td className="dz-bold">Ⅱ. 노 무 비</td>
+                    <td />
+                    <td className="dz-num tabular dz-bold">{fmtNum(pcs.laborCost)}</td>
+                    <td>해당 시 기재</td>
+                  </tr>
+                  <tr className="dz-subrow">
+                    <td className="dz-center tabular">16</td>
+                    <td className="dz-bold">Ⅲ. 외 주 비 (자본적지출 · 리모델링 공사비)</td>
+                    <td />
+                    <td className="dz-num tabular dz-bold">{fmtNum(pcs.outsourcingCost)}</td>
+                    <td>자본적지출</td>
+                  </tr>
+                  <tr className="dz-subrow">
+                    <td className="dz-center tabular">17</td>
+                    <td className="dz-bold">Ⅳ. 경 비</td>
+                    <td />
+                    <td className="dz-num tabular dz-bold">{fmtNum(pcs.overheadTotal)}</td>
+                    <td>취득부대비용</td>
+                  </tr>
+                  <tr>
+                    <td className="dz-center tabular">25</td>
+                    <td>&nbsp;&nbsp;&nbsp;&nbsp;8. 세금과공과 (취득세·등록면허세·교육세·채권할인료)</td>
+                    <td className="dz-num tabular">{fmtNum(pcs.overheadTaxAndDues)}</td>
+                    <td />
+                    <td>취득세·채권</td>
+                  </tr>
+                  <tr>
+                    <td className="dz-center tabular">34</td>
+                    <td>&nbsp;&nbsp;&nbsp;&nbsp;17. 지급수수료 (법무사 보수 · 등기비 · 취득중개보수)</td>
+                    <td className="dz-num tabular">{fmtNum(pcs.overheadCommissions)}</td>
+                    <td />
+                    <td>등기·매수복비</td>
+                  </tr>
+                  <tr>
+                    <td className="dz-center tabular">41</td>
+                    <td>&nbsp;&nbsp;&nbsp;&nbsp;24. 보상비 (명도 합의금 · 이사비 · 강제집행비)</td>
+                    <td className="dz-num tabular">{fmtNum(pcs.overheadCompensation)}</td>
+                    <td />
+                    <td>명도·이사비</td>
+                  </tr>
+                  {pcs.overheadOther > 0 && (
                     <tr>
-                      <th style={{ width: '16%' }}>사건/관리번호</th>
-                      <th style={{ width: '26%' }}>물건명</th>
-                      <th style={{ width: '12%' }}>구분</th>
-                      <th style={{ width: '13%' }}>매입·낙찰가</th>
-                      <th style={{ width: '11%' }}>취득부대비</th>
-                      <th style={{ width: '11%' }}>자본적지출</th>
-                      <th style={{ width: '11%' }}>원가 합계</th>
+                      <td className="dz-center tabular">43</td>
+                      <td>&nbsp;&nbsp;&nbsp;&nbsp;26. 기타 경비 소계 (기타 취득부대원가)</td>
+                      <td className="dz-num tabular">{fmtNum(pcs.overheadOther)}</td>
+                      <td />
+                      <td>기타 원가</td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {doubleEntry.costStatement.propertyRows.map((pr) => (
-                      <tr key={`csp_${pr.caseId}`}>
-                        <td className="tabular">{pr.caseNumber}</td>
-                        <td>{pr.title}</td>
-                        <td className="dz-center">
-                          <strong>{pr.isSold ? '매출원가' : '기말재고'}</strong>
-                        </td>
-                        <td className="dz-num tabular">{fmtNum(pr.purchasePrice)}</td>
-                        <td className="dz-num tabular">{fmtNum(pr.acquisitionFees)}</td>
-                        <td className="dz-num tabular">{fmtNum(pr.capitalRepair)}</td>
-                        <td className="dz-num tabular dz-bold">{fmtNum(pr.totalCost)}</td>
+                  )}
+                  <tr className="dz-subrow">
+                    <td className="dz-center tabular">48</td>
+                    <td className="dz-bold">Ⅴ. 당 기 총 공 사 비 용 (Ⅰ ＋ Ⅱ ＋ Ⅲ ＋ Ⅳ)</td>
+                    <td />
+                    <td className="dz-num tabular dz-bold">{fmtNum(pcs.totalCurrentConstructionCost)}</td>
+                    <td>당기 취득총계</td>
+                  </tr>
+                  <tr>
+                    <td className="dz-center tabular">50</td>
+                    <td>Ⅶ. 기 초 미 완 성 주 택 등</td>
+                    <td />
+                    <td className="dz-num tabular">{fmtNum(pcs.openingWip)}</td>
+                    <td />
+                  </tr>
+                  <tr className="dz-subrow">
+                    <td className="dz-center tabular">51</td>
+                    <td className="dz-bold">Ⅷ. 합 계 (Ⅴ ＋ Ⅵ ＋ Ⅶ)</td>
+                    <td />
+                    <td className="dz-num tabular dz-bold">{fmtNum(pcs.subtotalWip)}</td>
+                    <td />
+                  </tr>
+                  <tr>
+                    <td className="dz-center tabular">52</td>
+                    <td>Ⅸ. 기 말 미 완 성 주 택 등 (-)</td>
+                    <td />
+                    <td className="dz-num tabular">{fmtNum(pcs.endingWip)}</td>
+                    <td />
+                  </tr>
+                  <tr className="dz-totalrow">
+                    <td className="dz-center tabular">54</td>
+                    <td className="dz-bold">Ⅺ. 당 기 완 성 주 택 등 공 사 비 (Ⅷ － Ⅸ － Ⅹ)</td>
+                    <td />
+                    <td className="dz-num tabular dz-bold dz-double-underline">
+                      {fmtNum(pcs.completedHousingCost)}
+                    </td>
+                    <td><strong>손익 17번 연동</strong></td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div className="dz-footnote">
+                ※ 표준손익계산서 [별지 제40호의7] 연결 검증: 기초완성건물(16번 {fmtNum(doubleEntry.costStatement.openingInventory)}원) ＋ 당기총원가(17번·54번 {fmtNum(pcs.completedHousingCost)}원) － 기말완성건물(18번 {fmtNum(doubleEntry.costStatement.endingInventory)}원) ＝ <strong>매출원가(15번 {fmtNum(doubleEntry.costStatement.costOfGoodsSold)}원)</strong>
+              </div>
+
+              {doubleEntry.costStatement.propertyRows.length > 0 && (
+                <>
+                  <div className="dz-section-title">부속명세 : 판매용부동산 물건별 취득·공사원가 현황</div>
+                  <table className="dz-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: '16%' }}>사건/관리번호</th>
+                        <th style={{ width: '26%' }}>물건명</th>
+                        <th style={{ width: '12%' }}>구분</th>
+                        <th style={{ width: '13%' }}>매입·낙찰가</th>
+                        <th style={{ width: '11%' }}>취득부대비</th>
+                        <th style={{ width: '11%' }}>자본적지출</th>
+                        <th style={{ width: '11%' }}>원가 합계</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </>
-            )}
-          </article>
-        </section>
-      )}
+                    </thead>
+                    <tbody>
+                      {doubleEntry.costStatement.propertyRows.map((pr) => (
+                        <tr key={`csp_${pr.caseId}`}>
+                          <td className="tabular">{pr.caseNumber}</td>
+                          <td>{pr.title}</td>
+                          <td className="dz-center">
+                            <strong>{pr.isSold ? '매출원가' : '기말재고(26)'}</strong>
+                          </td>
+                          <td className="dz-num tabular">{fmtNum(pr.purchasePrice)}</td>
+                          <td className="dz-num tabular">{fmtNum(pr.acquisitionFees)}</td>
+                          <td className="dz-num tabular">{fmtNum(pr.capitalRepair)}</td>
+                          <td className="dz-num tabular dz-bold">{fmtNum(pr.totalCost)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </>
+              )}
+            </article>
+          </section>
+        );
+      })()}
 
       {/* ===================================================================== */}
       {/* 5. 합계잔액시산표 (더존 정통 5열 대칭형: 차변잔액|차변합계|과목|대변합계|대변잔액) */}
@@ -1025,7 +1165,373 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* 7. 계정별원장 (전기이월 · 일자 · 전표번호 · 적요 · 차변 · 대변 · 잔액)  */}
+      {/* 7. 토지등 매매차익 예정신고서 및 납부계산서 [별지 제16호서식]          */}
+      {/* ===================================================================== */}
+      {shouldShow('form16') && (
+        <section className="dz-sheet-scroll">
+          <article className="dz-sheet dz-page-break">
+            {renderDocHeader({
+              formBadge: '[소득세법 시행규칙 별지 제16호서식 · 부동산매매업자 예정신고]',
+              title: '토지등 매매차익 예정신고서 및 납부계산서',
+              periodLine: `신고대상 : ${fmtDateKorean(periodStart)} ~ ${fmtDateKorean(periodEnd)} 매도 부동산 (양도월 말일 + 2개월 이내 신고)`,
+              showApprovalBox: true,
+            })}
+
+            {supplementalForms.form16.rows.length === 0 ? (
+              <div className="dz-footnote" style={{ padding: '16px 12px', textAlign: 'center' }}>
+                조회 기간 내 매도 완료(매도대금 수령)된 부동산 물건이 없어 [별지 제16호서식] 예정신고 대상이 없습니다.
+              </div>
+            ) : (
+              <>
+                <div className="dz-section-title">1. 토지등 매매차익 계산명세서 (물건별)</div>
+                <table className="dz-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: '21%' }}>소재지 / 사건번호</th>
+                      <th style={{ width: '11%' }}>취득일 / 매도일</th>
+                      <th style={{ width: '10%' }}>보유 / 기한</th>
+                      <th style={{ width: '12%' }}>⑧ 양도가액</th>
+                      <th style={{ width: '12%' }}>⑨ 취득가액</th>
+                      <th style={{ width: '11%' }}>⑩ 자본적지출</th>
+                      <th style={{ width: '10%' }}>⑪ 양도비</th>
+                      <th style={{ width: '13%' }}>⑫ 매매차익</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {supplementalForms.form16.rows.map((r) => (
+                      <tr key={`f16_${r.caseId}`}>
+                        <td>
+                          <strong>{r.title}</strong>
+                          <div style={{ fontSize: 10.5, color: '#4B5563' }}>
+                            {r.caseNumber} · {r.propertyTypeLabel}
+                          </div>
+                        </td>
+                        <td className="dz-center tabular" style={{ fontSize: 11 }}>
+                          <div>{r.acquisitionDate || '-'}</div>
+                          <div>~ {r.soldDate || '-'}</div>
+                        </td>
+                        <td className="dz-center tabular" style={{ fontSize: 11 }}>
+                          <div>{r.holdingDays > 0 ? `${r.holdingDays}일` : '-'}</div>
+                          <strong style={{ color: '#991B1B' }}>{r.provisionalDeadline || '-'}</strong>
+                        </td>
+                        <td className="dz-num tabular">{fmtNum(r.disposalProceeds)}</td>
+                        <td className="dz-num tabular">{fmtNum(r.acquisitionCost)}</td>
+                        <td className="dz-num tabular">{fmtNum(r.capitalExpenditure)}</td>
+                        <td className="dz-num tabular">{fmtNum(r.disposalExpenses)}</td>
+                        <td className="dz-num tabular dz-bold">{fmtNum(r.transferGain)}</td>
+                      </tr>
+                    ))}
+                    <tr className="dz-subrow">
+                      <td colSpan={3} className="dz-center dz-bold">합 계 ({supplementalForms.form16.rows.length}건)</td>
+                      <td className="dz-num tabular dz-bold">{fmtNum(supplementalForms.form16.totalDisposalProceeds)}</td>
+                      <td colSpan={3} className="dz-num tabular dz-bold">
+                        필요경비 계 {fmtNum(supplementalForms.form16.totalNecessaryExpenses)}
+                      </td>
+                      <td className="dz-num tabular dz-bold">{fmtNum(supplementalForms.form16.totalTransferGain)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                <div className="dz-section-title" style={{ marginTop: 14 }}>2. 예정신고 세액 계산 및 납부계산서</div>
+                <table className="dz-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: '24%' }}>물건명</th>
+                      <th style={{ width: '13%' }}>⑫ 매매차익</th>
+                      <th style={{ width: '11%' }}>⑬ 기본공제</th>
+                      <th style={{ width: '13%' }}>⑭ 과세표준</th>
+                      <th style={{ width: '15%' }}>⑮ 적용세율</th>
+                      <th style={{ width: '12%' }}>⑯ 산출세액</th>
+                      <th style={{ width: '12%' }}>지방소득세(10%)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {supplementalForms.form16.rows.map((r) => (
+                      <tr key={`f16t_${r.caseId}`}>
+                        <td><strong>{r.title}</strong></td>
+                        <td className="dz-num tabular">{fmtNum(r.transferGain)}</td>
+                        <td className="dz-num tabular">{fmtNum(r.basicDeduction)}</td>
+                        <td className="dz-num tabular">{fmtNum(r.taxableBase)}</td>
+                        <td className="dz-center" style={{ fontSize: 11 }}>{r.appliedRateLabel}</td>
+                        <td className="dz-num tabular dz-bold">{fmtNum(r.calculatedIncomeTax)}</td>
+                        <td className="dz-num tabular">{fmtNum(r.localIncomeTax)}</td>
+                      </tr>
+                    ))}
+                    <tr className="dz-totalrow">
+                      <td colSpan={5} className="dz-bold">
+                        예정신고 자진납부세액 합계 (소득세 {fmtNum(supplementalForms.form16.totalCalculatedIncomeTax)}원 + 지방소득세 {fmtNum(supplementalForms.form16.totalLocalIncomeTax)}원)
+                      </td>
+                      <td colSpan={2} className="dz-num tabular dz-bold dz-double-underline">
+                        {fmtNum(supplementalForms.form16.totalPayableTax)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                <div className="dz-footnote">
+                  ※ 소득세법 제69조: 부동산매매업자는 토지 또는 건물 매매일이 속하는 달의 말일부터 2개월 이내에 매매차익 예정신고·납부를 이행해야 하며(무신고 시 가산세), 기납부한 예정신고세액은 익년 5월 종합소득세 확정신고 시 전액 기납부세액으로 차감됩니다.
+                </div>
+              </>
+            )}
+          </article>
+        </section>
+      )}
+
+      {/* ===================================================================== */}
+      {/* 8. 영수증수취명세서 [별지 제40호의5서식]                               */}
+      {/* ===================================================================== */}
+      {shouldShow('form40_5') && (
+        <section className="dz-sheet-scroll">
+          <article className="dz-sheet dz-page-break">
+            {renderDocHeader({
+              formBadge: '[소득세법 시행규칙 별지 제40호의5서식 · 복식부기의무자 제출]',
+              title: '영 수 증 수 취 명 세 서 (건당 3만 원 초과 지출 검토)',
+              periodLine: `과세기간 : ${fmtDateKorean(periodStart)} ~ ${fmtDateKorean(periodEnd)} (소득세법 제160조의2 · 제81조의6)`,
+              showApprovalBox: true,
+            })}
+
+            <div className="dz-section-title">1. 지출증빙 수취 구분 요약 (전체 지출 · 자산취득 대사)</div>
+            <table className="dz-table">
+              <thead>
+                <tr>
+                  <th style={{ width: '40%' }}>증빙 수취 구분</th>
+                  <th style={{ width: '12%' }}>건수</th>
+                  <th style={{ width: '22%' }}>합계 금액 (원)</th>
+                  <th style={{ width: '26%' }}>세법상 처리</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>법정 적격증빙 (세금계산서 · 계산서 · 신용카드 · 현금영수증)</td>
+                  <td className="dz-center tabular">{supplementalForms.form40_5.qualifiedCount}건</td>
+                  <td className="dz-num tabular">{fmtNum(supplementalForms.form40_5.qualifiedTotal)}</td>
+                  <td>명세서 제출 제외 (정상)</td>
+                </tr>
+                <tr>
+                  <td>건당 3만 원 이하 소액 거래</td>
+                  <td className="dz-center tabular">{supplementalForms.form40_5.underThresholdCount}건</td>
+                  <td className="dz-num tabular">{fmtNum(supplementalForms.form40_5.underThresholdTotal)}</td>
+                  <td>명세서 작성 제외</td>
+                </tr>
+                <tr className="dz-subrow">
+                  <td className="dz-bold">⑪ 명세서제출제외대상 (고지서·법원납부·부동산취득대금·금융이자·명도합의 등)</td>
+                  <td className="dz-center tabular dz-bold">{supplementalForms.form40_5.exemptCount}건</td>
+                  <td className="dz-num tabular dz-bold">{fmtNum(supplementalForms.form40_5.exemptTotal)}</td>
+                  <td>시행령 §208의2 특례 (가산세 없음)</td>
+                </tr>
+                <tr className="dz-subrow">
+                  <td className="dz-bold">⑫ 명세서제출대상 (3만 원 초과 간이영수증 · 증빙미첨부 · 비특례 이체)</td>
+                  <td className="dz-center tabular dz-bold">{supplementalForms.form40_5.reportableCount}건</td>
+                  <td className="dz-num tabular dz-bold">{fmtNum(supplementalForms.form40_5.reportableTotal)}</td>
+                  <td>
+                    <strong style={{ color: supplementalForms.form40_5.reportableCount > 0 ? '#991B1B' : '#166534' }}>
+                      예상 가산세(2%): {fmtNum(supplementalForms.form40_5.estimatedPenalty2Pct)}원
+                    </strong>
+                  </td>
+                </tr>
+                <tr className="dz-totalrow">
+                  <td className="dz-bold">⑬ 영수증수취명세서 합계 (⑪ ＋ ⑫)</td>
+                  <td className="dz-center tabular dz-bold">
+                    {supplementalForms.form40_5.exemptCount + supplementalForms.form40_5.reportableCount}건
+                  </td>
+                  <td className="dz-num tabular dz-bold dz-double-underline">
+                    {fmtNum(supplementalForms.form40_5.totalNonQualifiedOver30k)}
+                  </td>
+                  <td>별지 제40호의5 합계</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div className="dz-section-title" style={{ marginTop: 14 }}>
+              2. ⑫ 명세서제출대상 거래 명세 (가산세 2% 검토 대상)
+            </div>
+            <table className="dz-table">
+              <thead>
+                <tr>
+                  <th style={{ width: '12%' }}>거래일자</th>
+                  <th style={{ width: '17%' }}>거래처(상호)</th>
+                  <th style={{ width: '13%' }}>사업자번호</th>
+                  <th style={{ width: '14%' }}>증빙유형</th>
+                  <th style={{ width: '14%' }}>거래금액</th>
+                  <th style={{ width: '30%' }}>검토 사유</th>
+                </tr>
+              </thead>
+              <tbody>
+                {supplementalForms.form40_5.reportableRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="dz-center" style={{ padding: 12, color: '#166534', fontWeight: 700 }}>
+                      명세서제출대상(가산세 2% 대상) 거래가 0건입니다 — 모든 3만 원 초과 지출이 적격증빙 또는 특례 대상입니다.
+                    </td>
+                  </tr>
+                ) : (
+                  supplementalForms.form40_5.reportableRows.map((r) => (
+                    <tr key={`f405_rep_${r.entryId}`}>
+                      <td className="dz-center tabular">{r.transactionDate}</td>
+                      <td>{r.counterpartyName}</td>
+                      <td className="dz-center tabular">{r.counterpartyBizNo}</td>
+                      <td className="dz-center">{r.evidenceLabel}</td>
+                      <td className="dz-num tabular dz-bold">{fmtNum(r.amount)}</td>
+                      <td style={{ fontSize: 11 }}>{r.reason}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+
+            {supplementalForms.form40_5.exemptRows.length > 0 && (
+              <>
+                <div className="dz-section-title" style={{ marginTop: 14 }}>
+                  3. ⑪ 명세서제출제외대상 내역 (시행령 §208의2 수취특례 확인)
+                </div>
+                <table className="dz-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: '12%' }}>거래일자</th>
+                      <th style={{ width: '18%' }}>거래처 / 기관</th>
+                      <th style={{ width: '16%' }}>항목 구분</th>
+                      <th style={{ width: '14%' }}>거래금액</th>
+                      <th style={{ width: '40%' }}>특례 제외 근거</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {supplementalForms.form40_5.exemptRows.map((r) => (
+                      <tr key={`f405_ex_${r.entryId}`}>
+                        <td className="dz-center tabular">{r.transactionDate}</td>
+                        <td>{r.counterpartyName}</td>
+                        <td className="dz-center">{r.auctionCategory}</td>
+                        <td className="dz-num tabular">{fmtNum(r.amount)}</td>
+                        <td style={{ fontSize: 11 }}>{r.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
+          </article>
+        </section>
+      )}
+
+      {/* ===================================================================== */}
+      {/* 9. 간편장부소득금액계산서 [별지 제74호서식] & 부표 필요경비명세서       */}
+      {/* ===================================================================== */}
+      {shouldShow('form74') && (
+        <section className="dz-sheet-scroll">
+          <article className="dz-sheet dz-page-break">
+            {renderDocHeader({
+              formBadge: '[소득세법 시행규칙 별지 제74호서식 · 간편장부대상자 전용]',
+              title: '간 편 장 부 소 득 금 액 계 산 서 (총수입금액 및 필요경비명세서)',
+              periodLine: `과세기간 : ${fmtDateKorean(periodStart)} ~ ${fmtDateKorean(periodEnd)}`,
+              showApprovalBox: true,
+            })}
+
+            <div className="dz-section-title">1. 간편장부소득금액계산서 요약 [별지 제74호서식]</div>
+            <table className="dz-table">
+              <thead>
+                <tr>
+                  <th style={{ width: '9%' }}>항목</th>
+                  <th style={{ width: '47%' }}>구 분</th>
+                  <th style={{ width: '22%' }}>금액 (원)</th>
+                  <th style={{ width: '22%' }}>비고</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="dz-subrow">
+                  <td className="dz-center">①</td>
+                  <td className="dz-bold">총 수 입 금 액 (매출액 + 기타사업수입 · 보증금 제외)</td>
+                  <td className="dz-num tabular dz-bold">{fmtNum(supplementalForms.form74.grossRevenue)}</td>
+                  <td>부표 ① 합계</td>
+                </tr>
+                <tr>
+                  <td className="dz-center">②-1</td>
+                  <td>&nbsp;&nbsp;필요경비 — 매출원가 (기초재고 + 당기매입 - 기말재고)</td>
+                  <td className="dz-num tabular">{fmtNum(supplementalForms.form74.cogs)}</td>
+                  <td>매도 완료 물건 원가</td>
+                </tr>
+                <tr>
+                  <td className="dz-center">②-2</td>
+                  <td>&nbsp;&nbsp;필요경비 — 일반관리비 (제세공과·수선·이자·수수료 등)</td>
+                  <td className="dz-num tabular">{fmtNum(supplementalForms.form74.generalExpenses)}</td>
+                  <td>부표 ② 합계</td>
+                </tr>
+                <tr className="dz-subrow">
+                  <td className="dz-center">②</td>
+                  <td className="dz-bold">필 요 경 비 합 계 (②-1 ＋ ②-2)</td>
+                  <td className="dz-num tabular dz-bold">{fmtNum(supplementalForms.form74.totalNecessaryExpenses)}</td>
+                  <td>공제 부가세 제외 순액</td>
+                </tr>
+                <tr>
+                  <td className="dz-center">③</td>
+                  <td className="dz-bold">차 감 소 득 금 액 (① － ②)</td>
+                  <td className="dz-num tabular dz-bold">{fmtNum(supplementalForms.form74.grossIncome)}</td>
+                  <td>장부상 소득</td>
+                </tr>
+                <tr>
+                  <td className="dz-center">④</td>
+                  <td>(+) 총수입금액 산입 · 필요경비 불산입 (세무조정 가산)</td>
+                  <td className="dz-num tabular">{fmtNum(supplementalForms.form74.additions)}</td>
+                  <td>별지 제47호 연동</td>
+                </tr>
+                <tr>
+                  <td className="dz-center">⑤</td>
+                  <td>(-) 총수입금액 불산입 · 필요경비 산입 (세무조정 차감)</td>
+                  <td className="dz-num tabular">{fmtNum(supplementalForms.form74.deductions)}</td>
+                  <td>별지 제47호 연동</td>
+                </tr>
+                <tr className="dz-totalrow">
+                  <td className="dz-center">⑥</td>
+                  <td className="dz-bold">해 당 과 세 기 간 소 득 금 액 (③ ＋ ④ － ⑤)</td>
+                  <td className="dz-num tabular dz-bold dz-double-underline">
+                    {fmtNum(supplementalForms.form74.finalSimplifiedIncome)}
+                  </td>
+                  <td><strong>종소세 사업소득란 기재</strong></td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div className="dz-section-title" style={{ marginTop: 14 }}>
+              2. [별지 제74호 부표] 총수입금액 및 필요경비명세서
+            </div>
+            <table className="dz-table">
+              <thead>
+                <tr>
+                  <th style={{ width: '10%' }}>항목코드</th>
+                  <th style={{ width: '38%' }}>수입 · 필요경비 항목</th>
+                  <th style={{ width: '10%' }}>건수</th>
+                  <th style={{ width: '18%' }}>금액 (원)</th>
+                  <th style={{ width: '24%' }}>내용</th>
+                </tr>
+              </thead>
+              <tbody>
+                {supplementalForms.form74.incomeLines.map((il, idx) => (
+                  <tr key={`f74_inc_${idx}`}>
+                    <td className="dz-center tabular">수입</td>
+                    <td><strong>{il.label}</strong></td>
+                    <td className="dz-center tabular">{il.count}건</td>
+                    <td className="dz-num tabular">{fmtNum(il.amount)}</td>
+                    <td>총수입금액 산입</td>
+                  </tr>
+                ))}
+                {supplementalForms.form74.generalExpenseLines.map((gl) => (
+                  <tr key={`f74_exp_${gl.itemCode}`}>
+                    <td className="dz-center tabular">{gl.itemCode}</td>
+                    <td>{gl.label}</td>
+                    <td className="dz-center tabular">{gl.count}건</td>
+                    <td className="dz-num tabular">{fmtNum(gl.amount)}</td>
+                    <td style={{ fontSize: 11 }}>{gl.note}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <div className="dz-footnote">
+              ※ 절세 팁 (조세특례제한법 / 소득세법 제56조의2): 간편장부 대상자가 복식부기로 기장하여 신고하면 산출세액의 <strong>20% (연 100만 원 한도)</strong> 기장세액공제를 받을 수 있습니다. (현재 예상 기장세액공제 절세액: <strong>약 {fmtNum(supplementalForms.form74.doubleEntryCreditHint)}원</strong>)
+            </div>
+          </article>
+        </section>
+      )}
+
+      {/* ===================================================================== */}
+      {/* 10. 계정별원장 (전기이월 · 일자 · 전표번호 · 적요 · 차변 · 대변 · 잔액) */}
       {/* ===================================================================== */}
       {shouldShow('general_ledger') && (
         <section className="dz-sheet-scroll">

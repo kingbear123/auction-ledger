@@ -3,10 +3,13 @@ import {
   buildDoubleEntryPackage,
   buildNtsTaxAdjustmentForms,
   buildSelfFilingSummary,
+  buildStatutorySupplementalForms,
   calculateProgressiveIncomeTax,
   calculateProvisionalFilingDeadline,
   classifyAuctionExpense,
   evaluateBookkeepingObligation,
+  NTS_BS_CODE_MAP,
+  NTS_IS_CODE_MAP,
 } from './taxBookkeepingEngine';
 import { buildVirtualDemoDataset } from './demoDataset';
 import type { AuctionCase, BusinessAccountingConfig, LedgerEntry, UserProfile } from '../types/domain';
@@ -394,5 +397,128 @@ describe('Korean Tax Bookkeeping & Double-Entry Accounting Engine', () => {
       expect(gl!.endingBalance).toBe(bsLine.endingAmount);
     }
   });
+
+  test('NTS-4: Exact 2025/2026 statutory codes (40-6/7/8), Form 16, Form 40-5 (2% penalty), and Form 74 simplified income', () => {
+    // 1. Exact official 2-digit NTS statutory codes
+    expect(NTS_BS_CODE_MAP['103']).toBe('03'); // 현금및현금성자산
+    expect(NTS_BS_CODE_MAP['146']).toBe('26'); // 완성건물 (판매용부동산, 작성방법 제6호)
+    expect(NTS_BS_CODE_MAP['202']).toBe('40'); // 건물
+    expect(NTS_BS_CODE_MAP['293']).toBe('74'); // 장기차입금
+    expect(NTS_BS_CODE_MAP['295']).toBe('81'); // 임대보증금
+    expect(NTS_BS_CODE_MAP['331']).toBe('88'); // 자본금
+    expect(NTS_BS_CODE_MAP['375']).toBe('89'); // 당기순손익
+
+    expect(NTS_IS_CODE_MAP['401']).toBe('05'); // 분양수입
+    expect(NTS_IS_CODE_MAP['411']).toBe('06'); // 임대수입
+    expect(NTS_IS_CODE_MAP['451']).toBe('15'); // 제조·공사·분양·기타원가
+    expect(NTS_IS_CODE_MAP['820']).toBe('37'); // 수선비
+    expect(NTS_IS_CODE_MAP['831']).toBe('47'); // 지급수수료
+    expect(NTS_IS_CODE_MAP['901']).toBe('64'); // 이자수익
+    expect(NTS_IS_CODE_MAP['931']).toBe('82'); // 이자비용
+
+    const summary = buildSelfFilingSummary(biz1Entries, biz1Cases, biz1Entries, biz1Profile);
+    const pkg = buildDoubleEntryPackage(biz1Entries, biz1Cases, biz1Entries, biz1.accountingConfig);
+    const ntsForms = buildNtsTaxAdjustmentForms({
+      selfSummary: summary,
+      doubleEntry: pkg,
+      profile: biz1Profile,
+      cases: biz1Cases,
+      entries: biz1Entries,
+      accountingConfig: biz1.accountingConfig,
+    });
+
+    // 2. [별지 제40호의8서식] 제3쪽 3. 분양원가 명세서 (01~54) reconciles 1:1 with 표준손익계산서 17번
+    const pcs = pkg.costStatement.parcelCostSchedule;
+    expect(pcs.materialCost).toBe(pcs.landAcquisitions);
+    expect(pcs.materialCost + pcs.laborCost + pcs.outsourcingCost + pcs.overheadTotal).toBe(
+      pcs.totalCurrentConstructionCost
+    );
+    expect(pcs.completedHousingCost).toBe(715_903_000);
+    expect(pcs.completedHousingCost).toBe(pkg.incomeStatement.cogsSchedule.currentInventoryAcquisitions);
+
+    // 3. [별지 제16호서식] 토지등 매매차익 예정신고서 (includes 1.8M disposal brokerage fee as 양도비, not double-counted!)
+    const extraNonQualified: LedgerEntry = {
+      ...biz1Entries[0],
+      id: 'test-simple-receipt-1',
+      evidenceCode: 'EV2026-999',
+      transactionDate: '2026-09-10',
+      ledgerSection: 'expense',
+      auctionCategory: '기타비용',
+      expenditureNature: 'operating',
+      evidenceType: 'simple_receipt',
+      supplyAmount: 500_000,
+      vatAmount: 0,
+      totalAmount: 500_000,
+      isVatDeductible: false,
+      counterpartyName: '소규모청소용역',
+      description: '간이영수증 3만원 초과 테스트',
+    };
+    const entriesWithSimple = [...biz1Entries, extraNonQualified];
+    const sup = buildStatutorySupplementalForms({
+      entries: entriesWithSimple,
+      allEntries: entriesWithSimple,
+      cases: biz1Cases,
+      selfSummary: summary,
+      doubleEntry: pkg,
+      ntsForms,
+    });
+
+    expect(sup.form16.rows.length).toBe(1);
+    const f16Row = sup.form16.rows[0];
+    expect(f16Row.caseId).toBe('demo-case-1');
+    expect(f16Row.disposalProceeds).toBe(460_000_000);
+    expect(f16Row.acquisitionCost + f16Row.capitalExpenditure).toBe(416_478_000);
+    expect(f16Row.disposalExpenses).toBe(1_800_000);
+    expect(f16Row.totalNecessaryExpenses).toBe(418_278_000);
+    expect(f16Row.transferGain).toBe(41_722_000);
+    expect(f16Row.basicDeduction).toBe(2_500_000);
+    expect(f16Row.taxableBase).toBe(39_222_000);
+    expect(f16Row.provisionalDeadline).toBe('2026-10-31');
+    expect(f16Row.appliedRate).toBe(0.7);
+    expect(f16Row.calculatedIncomeTax).toBe(Math.round(39_222_000 * 0.7));
+    expect(f16Row.localIncomeTax).toBe(Math.round(f16Row.calculatedIncomeTax * 0.1));
+
+    // 4. [별지 제40호의5서식] 영수증수취명세서 (⑪ 특례 제외 vs ⑫ 제출대상 2% 가산세)
+    expect(sup.form40_5.exemptCount).toBeGreaterThan(0);
+    expect(sup.form40_5.reportableCount).toBe(1);
+    expect(sup.form40_5.reportableTotal).toBe(500_000);
+    expect(sup.form40_5.estimatedPenalty2Pct).toBe(10_000);
+
+    // 5. [별지 제74호서식] 간편장부소득금액계산서 (demo-biz-2 김한빛 주택임대)
+    const biz2Cases = demo.cases.filter((c) => c.businessId === 'demo-biz-2');
+    const biz2Entries = demo.entries.filter((e) => e.businessId === 'demo-biz-2');
+    const biz2Profile: UserProfile = {
+      ...biz1Profile,
+      businessType: 'exempt',
+      businessName: '김한빛 주택임대',
+      accountingConfig: demo.businesses.find((b) => b.id === 'demo-biz-2')?.accountingConfig,
+    };
+    const biz2Summary = buildSelfFilingSummary(biz2Entries, biz2Cases, biz2Entries, biz2Profile);
+    const biz2De = buildDoubleEntryPackage(biz2Entries, biz2Cases, biz2Entries, biz2Profile.accountingConfig);
+    const biz2Nts = buildNtsTaxAdjustmentForms({
+      selfSummary: biz2Summary,
+      doubleEntry: biz2De,
+      profile: biz2Profile,
+      cases: biz2Cases,
+      entries: biz2Entries,
+      accountingConfig: biz2Profile.accountingConfig,
+    });
+    const biz2Sup = buildStatutorySupplementalForms({
+      entries: biz2Entries,
+      allEntries: biz2Entries,
+      cases: biz2Cases,
+      selfSummary: biz2Summary,
+      doubleEntry: biz2De,
+      ntsForms: biz2Nts,
+    });
+    expect(biz2Sup.form74.grossRevenue).toBeGreaterThan(0);
+    expect(biz2Sup.form74.grossIncome).toBe(
+      biz2Sup.form74.grossRevenue - biz2Sup.form74.totalNecessaryExpenses
+    );
+    expect(biz2Sup.form74.finalSimplifiedIncome).toBe(
+      biz2Sup.form74.grossIncome + biz2Sup.form74.additions - biz2Sup.form74.deductions
+    );
+  });
 });
+
 

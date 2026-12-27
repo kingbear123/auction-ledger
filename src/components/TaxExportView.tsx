@@ -34,6 +34,7 @@ import {
   buildDoubleEntryPackage,
   buildNtsTaxAdjustmentForms,
   buildSelfFilingSummary,
+  buildStatutorySupplementalForms,
   BUSINESS_TYPE_LABELS,
   evaluateBookkeepingObligation,
   formatKRW,
@@ -138,6 +139,19 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
         accountingConfig: configDraft,
       }),
     [selfSummary, doubleEntry, profile, cases, filteredEntries, configDraft]
+  );
+
+  const supplementalForms = useMemo(
+    () =>
+      buildStatutorySupplementalForms({
+        entries: filteredEntries,
+        allEntries: entries,
+        cases,
+        selfSummary,
+        doubleEntry,
+        ntsForms,
+      }),
+    [filteredEntries, entries, cases, selfSummary, doubleEntry, ntsForms]
   );
 
   const tbBalanceSums = useMemo(() => {
@@ -836,7 +850,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                         }}
                       >
                         <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>
-                          국세청 표준손익계산서 — 매출원가 명세 (항목번호 10)
+                          국세청 표준손익계산서 [별지 제40호의7] — 매출원가 명세 (코드 15 · 16~18)
                         </div>
                         <div
                           style={{
@@ -847,19 +861,19 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                           }}
                         >
                           <div>
-                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>① 기초 판매용부동산 재고</div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>16 ① 기초재고액 (완성건물)</div>
                             <strong className="tabular">{formatKRW(doubleEntry.incomeStatement.cogsSchedule.openingInventory)}</strong>
                           </div>
                           <div>
-                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>② (+) 당기 매입·취득원가</div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>17 ② (+) 당기총원가 (40의8 54번)</div>
                             <strong className="tabular">{formatKRW(doubleEntry.incomeStatement.cogsSchedule.currentInventoryAcquisitions)}</strong>
                           </div>
                           <div>
-                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>③ (-) 기말 판매용부동산 재고</div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>18 ③ (-) 기말재고액 (완성건물)</div>
                             <strong className="tabular">{formatKRW(doubleEntry.incomeStatement.cogsSchedule.endingInventory)}</strong>
                           </div>
                           <div>
-                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>= Ⅱ. 매출원가 (①+②-③)</div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>= 15 매출원가 (①+②-③)</div>
                             <strong className="tabular" style={{ color: 'var(--secondary-text)' }}>
                               {formatKRW(doubleEntry.incomeStatement.cogsSchedule.totalCogs)}
                             </strong>
@@ -912,7 +926,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               </tr>
                             ))}
                             <tr style={{ background: 'var(--bg-subtle)' }}>
-                              <td colSpan={4}><strong>Ⅰ. 매출액 합계 (01~04)</strong></td>
+                              <td colSpan={4}><strong>Ⅰ. 매출액 합계 (국세청 01 · 05 분양 / 06 임대)</strong></td>
                               <td className="num-col tabular"><strong>{formatKRW(doubleEntry.incomeStatement.totalRevenue)}</strong></td>
                               <td className="no-print">
                                 <button
@@ -925,7 +939,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               </td>
                             </tr>
                             <tr>
-                              <td colSpan={4}><strong>Ⅱ. 매출원가 합계 (10 · 기초재고+당기매입-기말재고)</strong></td>
+                              <td colSpan={4}><strong>Ⅱ. 매출원가 합계 (국세청 09 · 15 분양원가)</strong></td>
                               <td className="num-col tabular"><strong>{formatKRW(doubleEntry.incomeStatement.totalCogs)}</strong></td>
                               <td className="no-print">
                                 <button
@@ -938,7 +952,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               </td>
                             </tr>
                             <tr style={{ background: 'var(--bg-subtle)' }}>
-                              <td colSpan={4}><strong>Ⅲ. 매출총이익 (20 · Ⅰ - Ⅱ)</strong></td>
+                              <td colSpan={4}><strong>Ⅲ. 매출총이익 (국세청 20 · Ⅰ - Ⅱ)</strong></td>
                               <td className="num-col tabular"><strong>{formatKRW(doubleEntry.incomeStatement.grossProfit)}</strong></td>
                               <td className="no-print">
                                 <button
@@ -951,7 +965,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               </td>
                             </tr>
                             <tr>
-                              <td colSpan={4}><strong>Ⅳ. 판매비와관리비 합계 (30~59)</strong></td>
+                              <td colSpan={4}><strong>Ⅳ. 판매비와관리비 합계 (국세청 21)</strong></td>
                               <td className="num-col tabular"><strong>{formatKRW(doubleEntry.incomeStatement.totalOperatingExpense)}</strong></td>
                               <td className="no-print">
                                 <button
@@ -964,7 +978,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               </td>
                             </tr>
                             <tr>
-                              <td colSpan={4}><strong>Ⅴ. 영업이익 (60 · Ⅲ - Ⅳ)</strong></td>
+                              <td colSpan={4}><strong>Ⅴ. 영업손익 (국세청 62 · Ⅲ - Ⅳ)</strong></td>
                               <td className="num-col tabular"><strong>{formatKRW(doubleEntry.incomeStatement.operatingProfit)}</strong></td>
                               <td className="no-print">
                                 <button
@@ -977,7 +991,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               </td>
                             </tr>
                             <tr>
-                              <td colSpan={4}><strong>Ⅵ. 영업외수익 (61~69) / Ⅶ. 영업외비용 (71~79)</strong></td>
+                              <td colSpan={4}><strong>Ⅵ. 영업외수익 (국세청 63) / Ⅶ. 영업외비용 (국세청 81)</strong></td>
                               <td className="num-col tabular">
                                 +{formatKRW(doubleEntry.incomeStatement.totalNonOperatingIncome)} / -
                                 {formatKRW(doubleEntry.incomeStatement.totalNonOperatingExpense)}
@@ -985,7 +999,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                               <td className="no-print">-</td>
                             </tr>
                             <tr style={{ background: 'var(--secondary-soft)' }}>
-                              <td colSpan={4}><strong>Ⅷ. 당기순이익 (99 · 별지 제47호 세무조정 기초)</strong></td>
+                              <td colSpan={4}><strong>Ⅷ. 당기순손익 (국세청 99 · 별지 제47호 세무조정 기초)</strong></td>
                               <td className="num-col tabular">
                                 <strong style={{ color: 'var(--text-primary)', fontSize: 15 }}>
                                   {formatKRW(doubleEntry.incomeStatement.netIncome)}
@@ -1222,7 +1236,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                             </tr>
                           ))}
                           <tr style={{ background: 'var(--bg-subtle)' }}>
-                            <td colSpan={4}><strong>자산총계 (국세청 090)</strong></td>
+                            <td colSpan={4}><strong>자산총계 (별지 40호의6 코드 62)</strong></td>
                             <td className="num-col tabular"><strong>{formatKRW(doubleEntry.balanceSheet.totalOpeningAssets)}</strong></td>
                             <td className="num-col tabular"><strong>{formatKRW(doubleEntry.balanceSheet.totalAssetsDelta)}</strong></td>
                             <td className="num-col tabular"><strong>{formatKRW(doubleEntry.balanceSheet.totalEndingAssets)}</strong></td>
@@ -1237,21 +1251,21 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                             </td>
                           </tr>
                           <tr>
-                            <td colSpan={4}><strong>부채총계 (국세청 130)</strong></td>
+                            <td colSpan={4}><strong>부채총계 (별지 40호의6 코드 87)</strong></td>
                             <td className="num-col tabular">{formatKRW(doubleEntry.balanceSheet.totalOpeningLiabilities)}</td>
                             <td className="num-col tabular">{formatKRW(doubleEntry.balanceSheet.totalLiabilitiesDelta)}</td>
                             <td className="num-col tabular"><strong>{formatKRW(doubleEntry.balanceSheet.totalEndingLiabilities)}</strong></td>
                             <td className="no-print">-</td>
                           </tr>
                           <tr>
-                            <td colSpan={4}><strong>자본총계 (국세청 150)</strong></td>
+                            <td colSpan={4}><strong>자본총계 (별지 40호의6 코드 90)</strong></td>
                             <td className="num-col tabular">{formatKRW(doubleEntry.balanceSheet.totalOpeningEquity)}</td>
                             <td className="num-col tabular">{formatKRW(doubleEntry.balanceSheet.totalEquityDelta)}</td>
                             <td className="num-col tabular"><strong>{formatKRW(doubleEntry.balanceSheet.totalEndingEquity)}</strong></td>
                             <td className="no-print">-</td>
                           </tr>
                           <tr style={{ background: 'var(--secondary-soft)' }}>
-                            <td colSpan={4}><strong>부채와 자본총계 (자산총계와 일치)</strong></td>
+                            <td colSpan={4}><strong>부채 및 자본총계 (별지 40호의6 코드 91 · 자산총계와 일치)</strong></td>
                             <td className="num-col tabular">
                               <strong>
                                 {formatKRW(
@@ -2031,6 +2045,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
             selfSummary={selfSummary}
             doubleEntry={doubleEntry}
             ntsForms={ntsForms}
+            supplementalForms={supplementalForms}
             busy={busy}
             onDownloadExcel={() =>
               onGenerateExport({

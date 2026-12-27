@@ -1408,6 +1408,41 @@ export interface CostStatementPropertyRow {
   totalCost: number;
 }
 
+export interface ParcelCostSchedule {
+  /** 01 Ⅰ. 재료비 (= 02 건설용지비) */
+  materialCost: number;
+  /** 03 ① 기초재고액 */
+  landOpening: number;
+  /** 04 ② 당기매입액 (경매·공매·일반매매 매입/낙찰가) */
+  landAcquisitions: number;
+  /** 05 ③ 기말재고액 */
+  landEnding: number;
+  /** 11 Ⅱ. 노무비 */
+  laborCost: number;
+  /** 16 Ⅲ. 외주비 (자본적지출 공사비 — 샷시·보일러·배관·대수선 등) */
+  outsourcingCost: number;
+  /** 17 Ⅳ. 경비 소계 (25 + 34 + 41 + 43) */
+  overheadTotal: number;
+  /** 25 8. 세금과공과 (취득세·등록면허세·지방교육세 + 국민주택채권 할인료·인지대) */
+  overheadTaxAndDues: number;
+  /** 34 17. 지급수수료 (법무사·등기비 + 취득 중개보수) */
+  overheadCommissions: number;
+  /** 41 24. 보상비 (명도 합의금·이사비·강제집행비) */
+  overheadCompensation: number;
+  /** 43 26. 기타 소계 (기타 판매용부동산 취득부대원가) */
+  overheadOther: number;
+  /** 48 Ⅴ. 당기총공사비용 (Ⅰ + Ⅱ + Ⅲ + Ⅳ) */
+  totalCurrentConstructionCost: number;
+  /** 50 Ⅶ. 기초미완성주택 등 */
+  openingWip: number;
+  /** 51 Ⅷ. 합계 (Ⅴ + Ⅵ + Ⅶ) */
+  subtotalWip: number;
+  /** 52 Ⅸ. 기말미완성주택 등 */
+  endingWip: number;
+  /** 54 Ⅺ. 당기완성주택 등 공사비 (Ⅷ - Ⅸ - Ⅹ) — 표준손익계산서 17번 ② 당기총원가와 일치 */
+  completedHousingCost: number;
+}
+
 export interface StandardCostStatement {
   openingInventory: number;
   currentCostLines: CostStatementLine[];
@@ -1417,6 +1452,8 @@ export interface StandardCostStatement {
   otherDisposedAssetCost: number;
   costOfGoodsSold: number;
   propertyRows: CostStatementPropertyRow[];
+  /** 국세청 [별지 제40호의8서식] 제3쪽 3. 분양원가 명세서 (건설업 및 부동산매매업, 01~54) */
+  parcelCostSchedule: ParcelCostSchedule;
 }
 
 export interface AccountLedgerRow {
@@ -1537,41 +1574,50 @@ export function normalizeAccountingConfig(
   };
 }
 
-const NTS_IS_CODE_MAP: Record<string, string> = {
-  '401': '01',
-  '411': '04',
-  '412': '04',
-  '413': '04',
-  '451': '10',
-  '817': '40',
-  '820': '46',
-  '821': '50',
-  '831': '52',
-  '839': '59',
-  '901': '61',
-  '903': '62',
-  '930': '69',
-  '931': '71',
+/**
+ * 국세청 [별지 제40호의7서식] 표준손익계산서 (일반법인 외, <개정 2025. 3. 21.>) 공식 2자리 코드
+ * 05 분양수입 · 06 임대수입 · 15 제조·공사·분양·기타원가 · 34 세금과공과 · 37 수선비 · 38 건물관리비 · 47 지급수수료 · 57 기타 소계 · 64 이자수익 · 65 배당금수익 · 76 기타 영업외수익 · 82 이자비용
+ */
+export const NTS_IS_CODE_MAP: Record<string, string> = {
+  '401': '05',
+  '411': '06',
+  '412': '06',
+  '413': '06',
+  '451': '15',
+  '817': '34',
+  '820': '37',
+  '821': '38',
+  '831': '47',
+  '839': '57',
+  '901': '64',
+  '903': '65',
+  '930': '76',
+  '931': '82',
 };
 
-const NTS_BS_CODE_MAP: Record<string, string> = {
-  '101': '002',
-  '103': '003',
-  '108': '010',
-  '135': '017',
-  '146': '020',
-  '147': '020',
-  '201': '055',
-  '202': '056',
-  '208': '060',
-  '253': '095',
-  '255': '097',
-  '259': '096',
-  '293': '115',
-  '295': '120',
-  '331': '131',
-  '336': '138',
-  '375': '145',
+/**
+ * 국세청 [별지 제40호의6서식] 표준재무상태표 (일반법인 외) 공식 2자리 코드 (01~91)
+ * 03 현금및현금성자산 · 10 매출채권 · 17 기타당좌자산 · 19 상품 · 26 완성건물(판매용부동산) · 39 토지 · 40 건물 · 45 차량운반구
+ * 66 선수금 · 67 미지급금 · 68 예수금 · 74 장기차입금 · 81 임대보증금 · 88 자본금(순자본금) · 89 당기순손익
+ */
+export const NTS_BS_CODE_MAP: Record<string, string> = {
+  '101': '03',
+  '103': '03',
+  '108': '10',
+  '135': '17',
+  '146': '26',
+  '147': '19',
+  '201': '39',
+  '202': '40',
+  '208': '45',
+  '253': '67',
+  '255': '68',
+  '259': '66',
+  '293': '74',
+  '295': '81',
+  '331': '88',
+  '336': '88',
+  '375': '89',
 };
 
 function resolveSettlementAccount(
@@ -2384,6 +2430,39 @@ export function buildDoubleEntryPackage(
     .filter((l) => l.amount > 0);
   const totalCurrentCost = currentCostLines.reduce((s, l) => s + l.amount, 0);
   const totalAvailableCost = cfg.openingInventory + totalCurrentCost;
+
+  // 국세청 [별지 제40호의8서식] 제3쪽 3. 분양원가 명세서 (건설업 및 부동산매매업, 코드 01~54)
+  const landAcquisitions = costTotalsByKey.get('낙찰가/잔금') || 0;
+  const outsourcingCost = costTotalsByKey.get('자본적지출(수리)') || 0;
+  const overheadTaxAndDues =
+    (costTotalsByKey.get('취득세·등록세') || 0) + (costTotalsByKey.get('국민주택채권') || 0);
+  const overheadCommissions =
+    (costTotalsByKey.get('법무사·등기비') || 0) + (costTotalsByKey.get('취득 중개보수') || 0);
+  const overheadCompensation = costTotalsByKey.get('명도·이사비') || 0;
+  const overheadOther = costTotalsByKey.get('__other__') || 0;
+  const overheadTotal =
+    overheadTaxAndDues + overheadCommissions + overheadCompensation + overheadOther;
+  const materialCost = landAcquisitions;
+  const totalCurrentConstructionCost = materialCost + outsourcingCost + overheadTotal;
+  const parcelCostSchedule: ParcelCostSchedule = {
+    materialCost,
+    landOpening: 0,
+    landAcquisitions,
+    landEnding: 0,
+    laborCost: 0,
+    outsourcingCost,
+    overheadTotal,
+    overheadTaxAndDues,
+    overheadCommissions,
+    overheadCompensation,
+    overheadOther,
+    totalCurrentConstructionCost,
+    openingWip: 0,
+    subtotalWip: totalCurrentConstructionCost,
+    endingWip: 0,
+    completedHousingCost: totalCurrentConstructionCost,
+  };
+
   const costStatement: StandardCostStatement = {
     openingInventory: cfg.openingInventory,
     currentCostLines,
@@ -2393,6 +2472,7 @@ export function buildDoubleEntryPackage(
     otherDisposedAssetCost: cogsSchedule.otherDisposedAssetCost,
     costOfGoodsSold: totalCogs,
     propertyRows: Array.from(propCostMap.values()),
+    parcelCostSchedule,
   };
 
   // ===== 더존 계정별원장 (전기이월 + 일자별 차변/대변/누적잔액) =====
@@ -2850,6 +2930,421 @@ export function buildNtsTaxAdjustmentForms(params: {
     section64,
   };
 }
+
+// ===== 국세청 공식 추가 신고서식 엔진 ([별지 제16호] · [별지 제40호의5] · [별지 제74호]) =====
+
+export interface Form16PropertyRow {
+  caseId: string;
+  caseNumber: string;
+  title: string;
+  address: string;
+  propertyTypeLabel: string;
+  isHousing: boolean;
+  acquisitionDate: string;
+  soldDate: string;
+  holdingDays: number;
+  provisionalDeadline: string;
+  /** ⑧ 양도가액 (매도대금 공급가액) */
+  disposalProceeds: number;
+  /** ⑨ 취득가액 (낙찰가·매매대금 + 취득부대비용) */
+  acquisitionCost: number;
+  /** ⑩ 설비비·개량비 (자본적지출) */
+  capitalExpenditure: number;
+  /** ⑪ 양도비 (매도 중개보수 등) */
+  disposalExpenses: number;
+  /** 필요경비 합계 (⑨+⑩+⑪) */
+  totalNecessaryExpenses: number;
+  /** ⑫ 토지등 매매차익 (⑧ - 필요경비) */
+  transferGain: number;
+  /** ⑬ 기본공제 (연 250만 원, 연 1회 적용) */
+  basicDeduction: number;
+  /** ⑭ 매매차익 과세표준 (⑫ - ⑬) */
+  taxableBase: number;
+  /** ⑮ 세율 구분 */
+  appliedRate: number;
+  appliedRateLabel: string;
+  /** ⑯ 산출세액 */
+  calculatedIncomeTax: number;
+  /** 지방소득세 (10%) */
+  localIncomeTax: number;
+  /** 예정신고 납부할 총세액 (소득세 + 지방소득세) */
+  totalPayableTax: number;
+}
+
+export interface Form16ProvisionalFilingSummary {
+  rows: Form16PropertyRow[];
+  totalDisposalProceeds: number;
+  totalNecessaryExpenses: number;
+  totalTransferGain: number;
+  totalBasicDeduction: number;
+  totalTaxableBase: number;
+  totalCalculatedIncomeTax: number;
+  totalLocalIncomeTax: number;
+  totalPayableTax: number;
+}
+
+export interface Form40_5ReceiptRow {
+  entryId: string;
+  evidenceCode: string;
+  transactionDate: string;
+  counterpartyName: string;
+  counterpartyBizNo: string;
+  auctionCategory: string;
+  description: string;
+  evidenceType: EvidenceType;
+  evidenceLabel: string;
+  amount: number;
+  classification: 'exempt' | 'reportable';
+  reason: string;
+}
+
+export interface Form40_5ReceiptSummary {
+  /** 적격증빙 (세금계산서·계산서·신용카드·현금영수증) — 3만 원 초과 */
+  qualifiedCount: number;
+  qualifiedTotal: number;
+  /** 건당 3만 원 이하 소액 지출 (명세서 작성 제외) */
+  underThresholdCount: number;
+  underThresholdTotal: number;
+  /** ⑪ 명세서제출제외대상 (고지서·법원영수증·취득대금·금융이자·명도합의금 등 특례) */
+  exemptRows: Form40_5ReceiptRow[];
+  exemptCount: number;
+  exemptTotal: number;
+  /** ⑫ 명세서제출대상 (3만 원 초과 간이영수증·증빙미첨부·비특례 계좌이체 — 가산세 2% 검토) */
+  reportableRows: Form40_5ReceiptRow[];
+  reportableCount: number;
+  reportableTotal: number;
+  /** ⑬ 영수증수취명세서 합계 (⑪ + ⑫) */
+  totalNonQualifiedOver30k: number;
+  /** 예상 증빙불비가산세 (⑫ × 2%, 소득세법 제81조의6) */
+  estimatedPenalty2Pct: number;
+}
+
+export interface Form74ExpenseBucketLine {
+  itemCode: string;
+  label: string;
+  count: number;
+  amount: number;
+  note: string;
+}
+
+export interface Form74SimplifiedIncomeSummary {
+  /** ① 총수입금액 */
+  grossRevenue: number;
+  incomeLines: { label: string; count: number; amount: number }[];
+  /** ② 필요경비 (매출원가 + 일반관리비) */
+  openingInventory: number;
+  currentPurchases: number;
+  endingInventory: number;
+  cogs: number;
+  generalExpenseLines: Form74ExpenseBucketLine[];
+  generalExpenses: number;
+  totalNecessaryExpenses: number;
+  /** ③ 차감소득금액 (① - ②) */
+  grossIncome: number;
+  /** ④ 총수입금액 산입 / 필요경비 불산입 */
+  additions: number;
+  /** ⑤ 총수입금액 불산입 / 필요경비 산입 */
+  deductions: number;
+  /** ⑥ 해당 과세기간 소득금액 (③ + ④ - ⑤) */
+  finalSimplifiedIncome: number;
+  /** 참고: 간편장부 대상자가 복식부기 기장 시 기장세액공제 (20%, 한도 100만 원) */
+  estimatedIncomeTax: number;
+  doubleEntryCreditHint: number;
+}
+
+export interface StatutorySupplementalFormsPackage {
+  form16: Form16ProvisionalFilingSummary;
+  form40_5: Form40_5ReceiptSummary;
+  form74: Form74SimplifiedIncomeSummary;
+}
+
+const PROPERTY_SUBTYPE_LABELS: Record<string, string> = {
+  apartment: '아파트(주택)',
+  villa: '다세대·빌라(주택)',
+  officetel: '오피스텔',
+  commercial: '상가·근린시설',
+  land: '토지',
+  other: '기타 부동산',
+};
+
+export function buildStatutorySupplementalForms(params: {
+  entries: LedgerEntry[];
+  allEntries?: LedgerEntry[];
+  cases: AuctionCase[];
+  selfSummary: SelfFilingSummary;
+  doubleEntry: DoubleEntryPackage;
+  ntsForms: NtsTaxAdjustmentFormsPackage;
+}): StatutorySupplementalFormsPackage {
+  const { entries, cases, selfSummary, doubleEntry, ntsForms } = params;
+  const cumulativeEntries = params.allEntries && params.allEntries.length > 0 ? params.allEntries : entries;
+  const caseMap = new Map(cases.map((c) => [c.id, c]));
+
+  // ===== 1. [별지 제16호서식] 토지등 매매차익 예정신고서 및 계산명세서 =====
+  const form16Rows: Form16PropertyRow[] = [];
+  let remainingBasicDeduction = 2_500_000;
+
+  for (const pt of selfSummary.propertyTransfers) {
+    if (pt.disposalProceeds <= 0) continue;
+    const c = caseMap.get(pt.caseId);
+    if (!c || c.assetType !== 'real_estate') continue;
+
+    const cEntries = cumulativeEntries.filter((e) => e.caseId === c.id && e.totalAmount > 0);
+    let acquisitionCost = 0;
+    let capitalExpenditure = 0;
+    let disposalExpenses = 0;
+
+    for (const e of cEntries) {
+      if (e.ledgerSection === 'income') continue;
+      const netCost = getNetTaxCost(e);
+      if (e.ledgerSection === 'fixed_asset') {
+        if (e.expenditureNature === 'capital' || e.auctionCategory === '자본적지출(수리)') {
+          capitalExpenditure += netCost;
+        } else {
+          acquisitionCost += netCost;
+        }
+      } else if (e.auctionCategory === '중개보수') {
+        disposalExpenses += netCost;
+      }
+    }
+
+    const totalNecessaryExpenses = acquisitionCost + capitalExpenditure + disposalExpenses;
+    const transferGain = pt.disposalProceeds - totalNecessaryExpenses;
+    const basicDeduction =
+      transferGain > 0 && remainingBasicDeduction > 0
+        ? Math.min(transferGain, remainingBasicDeduction)
+        : 0;
+    remainingBasicDeduction = Math.max(0, remainingBasicDeduction - basicDeduction);
+
+    const taxableBase = Math.max(0, transferGain - basicDeduction);
+    const subtype = c.metadata.propertySubtype || 'other';
+    const isHousing = subtype === 'apartment' || subtype === 'villa';
+    const acquisitionDate = c.balanceDueDate || c.bidDate || '';
+    const soldDate = pt.soldDate || '';
+    const holdingDays = diffDaysISO(acquisitionDate, soldDate);
+
+    let appliedRate = 0;
+    let appliedRateLabel = '기본세율 (6~45%)';
+    if (holdingDays > 0 && holdingDays < 365) {
+      appliedRate = isHousing ? 0.7 : 0.5;
+      appliedRateLabel = isHousing ? '주택 1년 미만 (70%)' : '비주택 1년 미만 (50%)';
+    } else if (holdingDays >= 365 && holdingDays < 730) {
+      appliedRate = isHousing ? 0.6 : 0.4;
+      appliedRateLabel = isHousing ? '주택 1~2년 미만 (60%)' : '비주택 1~2년 미만 (40%)';
+    }
+
+    const calculatedIncomeTax =
+      appliedRate > 0 ? Math.round(taxableBase * appliedRate) : calculateProgressiveIncomeTax(taxableBase);
+    const localIncomeTax = Math.round(calculatedIncomeTax * 0.1);
+
+    form16Rows.push({
+      caseId: c.id,
+      caseNumber: c.caseNumber,
+      title: c.title,
+      address: c.metadata.address || c.title,
+      propertyTypeLabel: PROPERTY_SUBTYPE_LABELS[subtype] || '기타 부동산',
+      isHousing,
+      acquisitionDate,
+      soldDate,
+      holdingDays,
+      provisionalDeadline: soldDate ? calculateProvisionalFilingDeadline(soldDate) : '',
+      disposalProceeds: pt.disposalProceeds,
+      acquisitionCost,
+      capitalExpenditure,
+      disposalExpenses,
+      totalNecessaryExpenses,
+      transferGain,
+      basicDeduction,
+      taxableBase,
+      appliedRate,
+      appliedRateLabel,
+      calculatedIncomeTax,
+      localIncomeTax,
+      totalPayableTax: calculatedIncomeTax + localIncomeTax,
+    });
+  }
+
+  const form16: Form16ProvisionalFilingSummary = {
+    rows: form16Rows,
+    totalDisposalProceeds: form16Rows.reduce((s, r) => s + r.disposalProceeds, 0),
+    totalNecessaryExpenses: form16Rows.reduce((s, r) => s + r.totalNecessaryExpenses, 0),
+    totalTransferGain: form16Rows.reduce((s, r) => s + r.transferGain, 0),
+    totalBasicDeduction: form16Rows.reduce((s, r) => s + r.basicDeduction, 0),
+    totalTaxableBase: form16Rows.reduce((s, r) => s + r.taxableBase, 0),
+    totalCalculatedIncomeTax: form16Rows.reduce((s, r) => s + r.calculatedIncomeTax, 0),
+    totalLocalIncomeTax: form16Rows.reduce((s, r) => s + r.localIncomeTax, 0),
+    totalPayableTax: form16Rows.reduce((s, r) => s + r.totalPayableTax, 0),
+  };
+
+  // ===== 2. [별지 제40호의5서식] 영수증수취명세서 =====
+  const statutoryQualifiedTypes = new Set<EvidenceType>([
+    'tax_invoice',
+    'invoice',
+    'credit_card',
+    'cash_receipt',
+  ]);
+  let qualifiedCount = 0;
+  let qualifiedTotal = 0;
+  let underThresholdCount = 0;
+  let underThresholdTotal = 0;
+  const exemptRows: Form40_5ReceiptRow[] = [];
+  const reportableRows: Form40_5ReceiptRow[] = [];
+
+  const sortedExpenses = [...entries]
+    .filter((e) => e.ledgerSection !== 'income' && e.totalAmount > 0)
+    .sort((a, b) => a.transactionDate.localeCompare(b.transactionDate));
+
+  for (const e of sortedExpenses) {
+    if (e.totalAmount <= 30_000) {
+      underThresholdCount += 1;
+      underThresholdTotal += e.totalAmount;
+      continue;
+    }
+    if (statutoryQualifiedTypes.has(e.evidenceType)) {
+      qualifiedCount += 1;
+      qualifiedTotal += e.totalAmount;
+      continue;
+    }
+
+    let classification: 'exempt' | 'reportable' = 'reportable';
+    let reason = '';
+
+    if (e.evidenceType === 'tax_notice') {
+      classification = 'exempt';
+      reason = '국가·지자체·법원 납부 또는 금융·보험용역 (시행령 §208의2 ① 특례)';
+    } else if (e.evidenceType === 'transfer_agreement') {
+      if (e.auctionCategory === '낙찰가/잔금') {
+        classification = 'exempt';
+        reason = '부동산 경매·매매 취득대금 (법정지출증빙 수취특례)';
+      } else if (e.auctionCategory === '대출이자') {
+        classification = 'exempt';
+        reason = '금융기관 대출이자 지급 (금융·보험용역 특례)';
+      } else if (e.auctionCategory === '명도·이사비') {
+        classification = 'exempt';
+        reason = '비사업자(점유자) 명도합의금·이사비 지급 (합의서+이체증 보관)';
+      } else if (e.auctionCategory === '체납관리비') {
+        classification = 'exempt';
+        reason = '관리사무소·공과금 대납 (비사업자/공과금 특례 검토)';
+      } else {
+        classification = 'reportable';
+        reason = '건당 3만 원 초과 계좌이체(적격증빙 미수취) — 가산세 2% 검토';
+      }
+    } else if (e.evidenceType === 'simple_receipt') {
+      classification = 'reportable';
+      reason = '건당 3만 원 초과 간이영수증 수취 — 증빙불비가산세 2% 대상';
+    } else {
+      classification = 'reportable';
+      reason = '건당 3만 원 초과 적격증빙 미첨부 — 증빙불비가산세 2% 대상';
+    }
+
+    const row: Form40_5ReceiptRow = {
+      entryId: e.id,
+      evidenceCode: e.evidenceCode,
+      transactionDate: e.transactionDate,
+      counterpartyName: e.counterpartyName || '-',
+      counterpartyBizNo: e.counterpartyBizNo || '-',
+      auctionCategory: e.auctionCategory,
+      description: e.description,
+      evidenceType: e.evidenceType,
+      evidenceLabel: EVIDENCE_TYPE_LABELS[e.evidenceType],
+      amount: e.totalAmount,
+      classification,
+      reason,
+    };
+
+    if (classification === 'exempt') {
+      exemptRows.push(row);
+    } else {
+      reportableRows.push(row);
+    }
+  }
+
+  const exemptTotal = exemptRows.reduce((s, r) => s + r.amount, 0);
+  const reportableTotal = reportableRows.reduce((s, r) => s + r.amount, 0);
+
+  const form40_5: Form40_5ReceiptSummary = {
+    qualifiedCount,
+    qualifiedTotal,
+    underThresholdCount,
+    underThresholdTotal,
+    exemptRows,
+    exemptCount: exemptRows.length,
+    exemptTotal,
+    reportableRows,
+    reportableCount: reportableRows.length,
+    reportableTotal,
+    totalNonQualifiedOver30k: exemptTotal + reportableTotal,
+    estimatedPenalty2Pct: Math.round(reportableTotal * 0.02),
+  };
+
+  // ===== 3. [별지 제74호서식] 간편장부소득금액계산서 & 부표 (총수입금액 및 필요경비명세서) =====
+  const grossRevenue = selfSummary.incomeBuckets.reduce((s, b) => s + b.taxBookAmount, 0);
+  const incomeLines = selfSummary.incomeBuckets.map((b) => ({
+    label: b.accountName,
+    count: b.count,
+    amount: b.taxBookAmount,
+  }));
+
+  const form74ExpenseDefs: { itemCode: string; label: string; matcher: (name: string) => boolean; note: string }[] = [
+    { itemCode: '16', label: '제세공과금 · 보험료 · 관리비', matcher: (n) => n.includes('제세공과금') || n.includes('보험') || n.includes('관리비'), note: '재산세·화재보험·보유관리비·대납관리비' },
+    { itemCode: '18', label: '수선비 (수익적 지출)', matcher: (n) => n.includes('수선비'), note: '도배·장판·청소 등 당기 수선비' },
+    { itemCode: '20', label: '지급이자 (대출이자)', matcher: (n) => n.includes('이자비용'), note: '경락잔금대출·담보대출 사업용 이자' },
+    { itemCode: '21', label: '지급수수료 (중개보수 등)', matcher: (n) => n.includes('지급수수료') || n.includes('중개보수'), note: '매도·임대 중개보수 및 수수료' },
+    { itemCode: '26', label: '기타 필요경비', matcher: () => true, note: '교통·서류발급·광고 등 일반 필요경비' },
+  ];
+
+  const expBucketTotals = new Map<string, Form74ExpenseBucketLine>();
+  for (const b of selfSummary.expenseBuckets) {
+    const def = form74ExpenseDefs.find((d) => d.matcher(b.accountName)) || form74ExpenseDefs[form74ExpenseDefs.length - 1];
+    const prev = expBucketTotals.get(def.itemCode) || {
+      itemCode: def.itemCode,
+      label: def.label,
+      count: 0,
+      amount: 0,
+      note: def.note,
+    };
+    prev.count += b.count;
+    prev.amount += b.taxBookAmount;
+    expBucketTotals.set(def.itemCode, prev);
+  }
+  const generalExpenseLines = Array.from(expBucketTotals.values()).sort((a, b) =>
+    a.itemCode.localeCompare(b.itemCode)
+  );
+  const cogs = selfSummary.soldPropertyCogs;
+  const generalExpenses = selfSummary.totalExpenseTaxBook;
+  const totalNecessaryExpenses = cogs + generalExpenses;
+  const grossIncome = grossRevenue - totalNecessaryExpenses;
+  const additions = ntsForms.form47.totalAdditions;
+  const deductions = ntsForms.form47.totalDeductions;
+  const finalSimplifiedIncome = grossIncome + additions - deductions;
+  const estimatedTaxBase = Math.max(0, finalSimplifiedIncome - 1_500_000);
+  const estimatedIncomeTax = calculateProgressiveIncomeTax(estimatedTaxBase);
+  const doubleEntryCreditHint = Math.min(1_000_000, Math.round(estimatedIncomeTax * 0.2));
+
+  const form74: Form74SimplifiedIncomeSummary = {
+    grossRevenue,
+    incomeLines,
+    openingInventory: doubleEntry.incomeStatement.cogsSchedule.openingInventory,
+    currentPurchases: doubleEntry.incomeStatement.cogsSchedule.currentInventoryAcquisitions,
+    endingInventory: doubleEntry.incomeStatement.cogsSchedule.endingInventory,
+    cogs,
+    generalExpenseLines,
+    generalExpenses,
+    totalNecessaryExpenses,
+    grossIncome,
+    additions,
+    deductions,
+    finalSimplifiedIncome,
+    estimatedIncomeTax,
+    doubleEntryCreditHint,
+  };
+
+  return {
+    form16,
+    form40_5,
+    form74,
+  };
+}
+
 
 
 
