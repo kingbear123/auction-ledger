@@ -1,0 +1,1062 @@
+import type {
+  AuctionCase,
+  EvidenceType,
+  ExpenditureNature,
+  LedgerEntry,
+  LedgerSection,
+  PaymentMethod,
+  UserProfile,
+} from '../types/domain';
+import {
+  classifyAuctionExpense,
+  findCategoryDef,
+  type TransactionFlow,
+} from './taxBookkeepingEngine';
+
+export type StatementKind = 'bank' | 'card';
+
+export interface ParsedStatementRow {
+  rowId: string;
+  sourceRowNumber: number;
+  statementKind: StatementKind;
+  transactionDate: string;
+  flow: TransactionFlow;
+  counterpartyName: string;
+  counterpartyBizNo: string;
+  description: string;
+  totalAmount: number;
+  supplyAmount: number;
+  vatAmount: number;
+  hasExplicitVat: boolean;
+  paymentMethod: PaymentMethod;
+  evidenceType: EvidenceType;
+  auctionCategory: string;
+  ledgerSection: LedgerSection;
+  expenditureNature: ExpenditureNature;
+  isVatDeductible: boolean;
+  warningFlags: string[];
+  caseId: string;
+  isCancelled: boolean;
+  isDuplicate: boolean;
+  duplicateReason?: string;
+  confidenceNote?: string;
+  selected: boolean;
+  memo: string;
+}
+
+export interface StatementParseResult {
+  fileName: string;
+  statementKind: StatementKind;
+  detectedEncoding: 'xlsx' | 'utf-8' | 'euc-kr';
+  headerRowIndex: number;
+  detectedHeaders: string[];
+  rows: ParsedStatementRow[];
+  skippedRows: number;
+  warnings: string[];
+}
+
+export interface StatementFileLike {
+  name: string;
+  arrayBuffer: () => Promise<ArrayBuffer>;
+}
+
+interface ColumnMap {
+  date: number;
+  counterparty: number;
+  description: number;
+  extraMemo: number;
+  withdrawal: number;
+  deposit: number;
+  amount: number;
+  vat: number;
+  supply: number;
+  status: number;
+  bizNo: number;
+  flowType: number;
+}
+
+const DATE_HEADERS = [
+  '거래일시',
+  '거래일자',
+  '거래일',
+  '이용일시',
+  '이용일자',
+  '이용일',
+  '승인일시',
+  '승인일자',
+  '승인일',
+  '매출일자',
+  '매출일',
+  '결제일자',
+  '결제일',
+  '사용일시',
+  '사용일자',
+  '일자',
+  '날짜',
+  'date',
+];
+
+const COUNTERPARTY_HEADERS = [
+  '가맹점명',
+  '이용가맹점',
+  '가맹점',
+  '거래처명',
+  '거래처',
+  '받는분',
+  '보내는분',
+  '의뢰인',
+  '상대방',
+  '상대계좌명',
+  '거래상대방',
+  '상호',
+  'merchant',
+  'counterparty',
+];
+
+const DESC_HEADERS = [
+  '기재내용',
+  '거래내용',
+  '적요',
+  '내용',
+  '거래내역',
+  '이용내역',
+  '내역',
+  '메모',
+  '비고',
+  '품목',
+  'description',
+  'memo',
+];
+
+const WITHDRAWAL_HEADERS = [
+  '찾으신금액',
+  '출금금액',
+  '출금액',
+  '출금',
+  '지급금액',
+  '지급액',
+  '지급',
+  '보내신금액',
+  '출금(원)',
+  'withdrawal',
+  'debit',
+];
+
+const DEPOSIT_HEADERS = [
+  '맡기신금액',
+  '입금금액',
+  '입금액',
+  '입금',
+  '받으신금액',
+  '수입금액',
+  '입금(원)',
+  'deposit',
+  'credit',
+];
+
+const AMOUNT_HEADERS = [
+  '승인금액',
+  '이용금액',
+  '결제금액',
+  '거래금액',
+  '매출금액',
+  '원화금액',
+  '청구금액',
+  '금액',
+  '합계금액',
+  '합계',
+  'amount',
+];
+
+const VAT_HEADERS = ['부가세', '부가가치세', '세액', 'vat'];
+const SUPPLY_HEADERS = ['공급가액', '공급가', 'supply'];
+const STATUS_HEADERS = ['승인상태', '거래상태', '결제상태', '매입상태', '취소여부', '취소구분', '상태', 'status'];
+const BIZNO_HEADERS = ['가맹점사업자번호', '사업자등록번호', '사업자번호', 'bizno'];
+const FLOW_TYPE_HEADERS = ['입출금구분', '거래구분', '구분', '입출구분'];
+
+function normalizeHeaderToken(raw: string): string {
+  return String(raw || '')
+    .replace(/[\uFEFF\s_\-()[\]/:]/g, '')
+    .toLowerCase();
+}
+
+function matchHeaderList(normalized: string, candidates: string[]): number {
+  if (!normalized) return 0;
+  for (const c of candidates) {
+    const nc = normalizeHeaderToken(c);
+    if (normalized === nc) return 3;
+  }
+  for (const c of candidates) {
+    const nc = normalizeHeaderToken(c);
+    if (nc.length >= 2 && normalized.includes(nc)) return 2;
+  }
+  return 0;
+}
+
+function detectDelimiter(sampleLines: string[]): string {
+  const joined = sampleLines.slice(0, 15).join('\n');
+  const tabCount = (joined.match(/\t/g) || []).length;
+  const commaCount = (joined.match(/,/g) || []).length;
+  const semiCount = (joined.match(/;/g) || []).length;
+  if (tabCount > commaCount && tabCount >= 3) return '\t';
+  if (semiCount > commaCount && semiCount >= 3) return ';';
+  return ',';
+}
+
+/** RFC-4180 compliant CSV/TSV parser handling quoted commas and embedded newlines */
+export function parseDelimitedText(text: string): string[][] {
+  const cleaned = text.replace(/^\uFEFF/, '');
+  const previewLines = cleaned.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const delimiter = detectDelimiter(previewLines);
+
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (cleaned[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(field.trim());
+      field = '';
+    } else if (ch === '\r') {
+      if (cleaned[i + 1] === '\n') i++;
+      row.push(field.trim());
+      if (row.some((cell) => cell.length > 0)) rows.push(row);
+      row = [];
+      field = '';
+    } else if (ch === '\n') {
+      row.push(field.trim());
+      if (row.some((cell) => cell.length > 0)) rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  row.push(field.trim());
+  if (row.some((cell) => cell.length > 0)) rows.push(row);
+  return rows;
+}
+
+function decodeTextWithKoreanFallback(bytes: Uint8Array): { text: string; encoding: 'utf-8' | 'euc-kr' } {
+  const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  const hasReplacement = utf8.includes('\uFFFD');
+  const hasKoreanHeaderHint = /(거래|일자|일시|금액|출금|입금|가맹점|승인|적요|내용)/.test(utf8);
+
+  if (!hasReplacement && hasKoreanHeaderHint) {
+    return { text: utf8, encoding: 'utf-8' };
+  }
+
+  try {
+    const euckr = new TextDecoder('euc-kr', { fatal: false }).decode(bytes);
+    const euckrHasKorean = /(거래|일자|일시|금액|출금|입금|가맹점|승인|적요|내용|[가-힣]{2,})/.test(euckr);
+    if (hasReplacement || (euckrHasKorean && !hasKoreanHeaderHint)) {
+      return { text: euckr, encoding: 'euc-kr' };
+    }
+  } catch {
+    // TextDecoder('euc-kr') unavailable in rare runtimes -> stay on UTF-8
+  }
+  return { text: utf8, encoding: 'utf-8' };
+}
+
+function excelCellToString(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, '0');
+    const d = String(value.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    if ('result' in obj && obj.result !== undefined) {
+      return excelCellToString(obj.result);
+    }
+    if (Array.isArray(obj.richText)) {
+      return obj.richText.map((part) => String((part as { text?: string }).text || '')).join('').trim();
+    }
+    if (typeof obj.text === 'string') return obj.text.trim();
+  }
+  return String(value).trim();
+}
+
+async function parseXlsxGrid(buffer: ArrayBuffer): Promise<string[][]> {
+  const ExcelJS = await import('exceljs');
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  const sheet = wb.worksheets.find((ws) => ws.rowCount > 0) || wb.worksheets[0];
+  if (!sheet) return [];
+
+  const grid: string[][] = [];
+  sheet.eachRow({ includeEmpty: false }, (row) => {
+    const vals: string[] = [];
+    const maxCol = Math.max(row.cellCount, row.actualCellCount, 1);
+    for (let c = 1; c <= maxCol; c++) {
+      vals.push(excelCellToString(row.getCell(c).value));
+    }
+    if (vals.some((v) => v.length > 0)) {
+      grid.push(vals);
+    }
+  });
+  return grid;
+}
+
+function scoreHeaderRow(cells: string[]): { score: number; map: ColumnMap } {
+  const map: ColumnMap = {
+    date: -1,
+    counterparty: -1,
+    description: -1,
+    extraMemo: -1,
+    withdrawal: -1,
+    deposit: -1,
+    amount: -1,
+    vat: -1,
+    supply: -1,
+    status: -1,
+    bizNo: -1,
+    flowType: -1,
+  };
+
+  let bestDateScore = 0;
+  let bestCpScore = 0;
+  let bestDescScore = 0;
+  let bestWithdrawScore = 0;
+  let bestDepositScore = 0;
+  let bestAmountScore = 0;
+  let bestVatScore = 0;
+  let bestSupplyScore = 0;
+  let bestStatusScore = 0;
+  let bestBizScore = 0;
+  let bestFlowScore = 0;
+
+  for (let i = 0; i < cells.length; i++) {
+    const norm = normalizeHeaderToken(cells[i]);
+    if (!norm || norm.length > 24) continue;
+
+    const ds = matchHeaderList(norm, DATE_HEADERS);
+    if (ds > bestDateScore) {
+      bestDateScore = ds;
+      map.date = i;
+    }
+
+    const cps = matchHeaderList(norm, COUNTERPARTY_HEADERS);
+    if (cps > bestCpScore) {
+      bestCpScore = cps;
+      map.counterparty = i;
+    }
+
+    const descs = matchHeaderList(norm, DESC_HEADERS);
+    if (descs > bestDescScore) {
+      bestDescScore = descs;
+      map.description = i;
+    } else if (descs >= 2 && map.extraMemo === -1 && i !== map.description && i !== map.counterparty) {
+      map.extraMemo = i;
+    }
+
+    const ws = matchHeaderList(norm, WITHDRAWAL_HEADERS);
+    if (ws > bestWithdrawScore) {
+      bestWithdrawScore = ws;
+      map.withdrawal = i;
+    }
+
+    const deps = matchHeaderList(norm, DEPOSIT_HEADERS);
+    if (deps > bestDepositScore) {
+      bestDepositScore = deps;
+      map.deposit = i;
+    }
+
+    // Avoid matching 잔액 (balance) as transaction amount
+    if (!norm.includes('잔액') && !norm.includes('balance') && !norm.includes('할부')) {
+      const amts = matchHeaderList(norm, AMOUNT_HEADERS);
+      if (amts > bestAmountScore) {
+        bestAmountScore = amts;
+        map.amount = i;
+      }
+    }
+
+    const vs = matchHeaderList(norm, VAT_HEADERS);
+    if (vs > bestVatScore) {
+      bestVatScore = vs;
+      map.vat = i;
+    }
+
+    const sups = matchHeaderList(norm, SUPPLY_HEADERS);
+    if (sups > bestSupplyScore) {
+      bestSupplyScore = sups;
+      map.supply = i;
+    }
+
+    const sts = matchHeaderList(norm, STATUS_HEADERS);
+    if (sts > bestStatusScore) {
+      bestStatusScore = sts;
+      map.status = i;
+    }
+
+    const bzs = matchHeaderList(norm, BIZNO_HEADERS);
+    if (bzs > bestBizScore) {
+      bestBizScore = bzs;
+      map.bizNo = i;
+    }
+
+    const fls = matchHeaderList(norm, FLOW_TYPE_HEADERS);
+    if (fls > bestFlowScore) {
+      bestFlowScore = fls;
+      map.flowType = i;
+    }
+  }
+
+  // Prevent column collisions where withdrawal/deposit also matched generic amount
+  if (map.amount === map.withdrawal || map.amount === map.deposit) {
+    map.amount = -1;
+    bestAmountScore = 0;
+  }
+  if (map.description === map.counterparty) {
+    map.description = -1;
+    bestDescScore = 0;
+  }
+
+  const hasMoneyCol = map.withdrawal >= 0 || map.deposit >= 0 || map.amount >= 0;
+  const score =
+    (map.date >= 0 ? bestDateScore * 4 : 0) +
+    (hasMoneyCol ? 8 : 0) +
+    bestWithdrawScore * 2 +
+    bestDepositScore * 2 +
+    bestAmountScore * 2 +
+    bestCpScore * 2 +
+    bestDescScore * 2 +
+    bestVatScore +
+    bestStatusScore;
+
+  return { score: map.date >= 0 && hasMoneyCol ? score : 0, map };
+}
+
+export function normalizeKoreanDate(raw: string): string | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+
+  // YYYY-MM-DD / YYYY.MM.DD / YYYY/MM/DD (with optional time)
+  const fullMatch = s.match(/(20\d{2}|19\d{2})[.\-/년\s]+(\d{1,2})[.\-/월\s]+(\d{1,2})/);
+  if (fullMatch) {
+    const y = Number(fullMatch[1]);
+    const m = Number(fullMatch[2]);
+    const d = Number(fullMatch[3]);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  // Compact YYYYMMDD (e.g. 20260415 or 20260415143022)
+  const compactMatch = s.match(/^(20\d{2})(\d{2})(\d{2})(?:\D|$|\d{4,6}$)/);
+  if (compactMatch) {
+    const y = Number(compactMatch[1]);
+    const m = Number(compactMatch[2]);
+    const d = Number(compactMatch[3]);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  // Short YY.MM.DD
+  const shortMatch = s.match(/^(\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})/);
+  if (shortMatch) {
+    const y = 2000 + Number(shortMatch[1]);
+    const m = Number(shortMatch[2]);
+    const d = Number(shortMatch[3]);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  // Excel serial number (e.g. 46120 -> 2026-04-08)
+  if (/^\d{5}(?:\.\d+)?$/.test(s)) {
+    const serial = Math.floor(Number(s));
+    if (serial >= 35000 && serial <= 65000) {
+      const utcMs = (serial - 25569) * 86400 * 1000;
+      const dt = new Date(utcMs);
+      if (!Number.isNaN(dt.getTime())) {
+        return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(
+          dt.getUTCDate()
+        ).padStart(2, '0')}`;
+      }
+    }
+  }
+
+  return null;
+}
+
+export function parseKoreanAmount(raw: string): number {
+  const s = String(raw || '').trim();
+  if (!s || s === '-' || s === '0') return 0;
+  const isParenNeg = /^\(.*\)$/.test(s);
+  const cleaned = s.replace(/[,\s원₩()]/g, '').replace(/KRW/gi, '');
+  const n = Number(cleaned);
+  if (!Number.isFinite(n)) return 0;
+  const rounded = Math.round(n);
+  return isParenNeg ? -Math.abs(rounded) : rounded;
+}
+
+function normalizeBizNo(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length === 10) {
+    return `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}`;
+  }
+  return '';
+}
+
+/** Auto-classify a Korean bank or card line into 부동산 장부's exact tax categories */
+export function autoClassifyStatementText(
+  flow: TransactionFlow,
+  text: string,
+  statementKind: StatementKind
+): { auctionCategory: string; evidenceType: EvidenceType; paymentMethod: PaymentMethod; confidenceNote: string } {
+  const hay = text.toLowerCase();
+
+  if (flow === 'income') {
+    const paymentMethod: PaymentMethod = statementKind === 'card' ? 'card' : 'transfer';
+    const evidenceType: EvidenceType = statementKind === 'card' ? 'credit_card' : 'transfer_agreement';
+
+    if (/(보증금|전세금|임대보증)/.test(hay)) {
+      return {
+        auctionCategory: '임대보증금 수령',
+        evidenceType,
+        paymentMethod,
+        confidenceNote: '보증금 키워드 자동 인식 (소득 제외·부채)',
+      };
+    }
+    if (/(월세|임대료|차임|임차료)/.test(hay)) {
+      return {
+        auctionCategory: '월세·임대료 수입',
+        evidenceType,
+        paymentMethod,
+        confidenceNote: '월세·임대료 키워드 자동 인식',
+      };
+    }
+    if (/(매도|양도|매각대금|매매잔금)/.test(hay)) {
+      return {
+        auctionCategory: '매도대금(양도/매각)',
+        evidenceType,
+        paymentMethod,
+        confidenceNote: '매도·양도 대금 자동 인식',
+      };
+    }
+    if (/(계약금|중도금|선수금)/.test(hay)) {
+      return {
+        auctionCategory: '계약금·중도금 수령',
+        evidenceType,
+        paymentMethod,
+        confidenceNote: '계약금·중도금(선수금) 자동 인식',
+      };
+    }
+    if (/(배당|공탁|출급|법원)/.test(hay)) {
+      return {
+        auctionCategory: '배당금·공탁금 수령',
+        evidenceType: 'tax_notice',
+        paymentMethod: 'court',
+        confidenceNote: '배당금·공탁금 자동 인식',
+      };
+    }
+    if (/(위약금|보상금|손해배상)/.test(hay)) {
+      return {
+        auctionCategory: '위약금·보상금',
+        evidenceType,
+        paymentMethod,
+        confidenceNote: '위약금·보상금 자동 인식',
+      };
+    }
+    if (/(관리비|공과금|수도|전기|원상복구)/.test(hay)) {
+      return {
+        auctionCategory: '관리비·공과금 정산수입',
+        evidenceType,
+        paymentMethod,
+        confidenceNote: '관리비 정산수입 자동 인식',
+      };
+    }
+    return {
+      auctionCategory: '이자·환급·기타수입',
+      evidenceType,
+      paymentMethod,
+      confidenceNote: '일반 입금 (필요 시 월세/매도대금으로 변경)',
+    };
+  }
+
+  // ===== Expense Classification =====
+  const defaultPaymentMethod: PaymentMethod = statementKind === 'card' ? 'card' : 'transfer';
+  const defaultEvidenceType: EvidenceType = statementKind === 'card' ? 'credit_card' : 'transfer_agreement';
+
+  if (/(취득세|등록면허세|등록세|지방교육세|농어촌특별세|위택스|wetax|이택스|etax|세무과|구청세입|시청세입)/.test(hay)) {
+    return {
+      auctionCategory: '취득세·등록세',
+      evidenceType: 'tax_notice',
+      paymentMethod: statementKind === 'card' ? 'card' : 'court',
+      confidenceNote: '취득세·지방세 납부 자동 인식 (취득원가)',
+    };
+  }
+  if (/(법무사|등기소|소유권이전|인터넷등기|등기수수료|등기비)/.test(hay)) {
+    return {
+      auctionCategory: '법무사·등기비',
+      evidenceType: defaultEvidenceType,
+      paymentMethod: defaultPaymentMethod,
+      confidenceNote: '법무사·등기비 자동 인식 (취득원가)',
+    };
+  }
+  if (/(국민주택채권|주택채권|채권할인|인지대|증지대|수입인지)/.test(hay)) {
+    return {
+      auctionCategory: '국민주택채권',
+      evidenceType: 'tax_notice',
+      paymentMethod: statementKind === 'card' ? 'card' : 'court',
+      confidenceNote: '국민주택채권·인지대 자동 인식',
+    };
+  }
+  if (/(명도|이사비|강제집행|집행관|인도명령|명도합의)/.test(hay)) {
+    return {
+      auctionCategory: '명도·이사비',
+      evidenceType: defaultEvidenceType,
+      paymentMethod: defaultPaymentMethod,
+      confidenceNote: '명도·강제집행 비용 자동 인식',
+    };
+  }
+  if (/(체납관리비|미납관리비|전소유자관리비)/.test(hay)) {
+    return {
+      auctionCategory: '체납관리비',
+      evidenceType: defaultEvidenceType,
+      paymentMethod: defaultPaymentMethod,
+      confidenceNote: '체납관리비 대납 자동 인식',
+    };
+  }
+  if (/(샷시|샤시|보일러|배관|방수|확장공사|난방공사|싱크대|창호|설비공사|리모델링|인테리어|건축자재)/.test(hay)) {
+    return {
+      auctionCategory: '자본적지출(수리)',
+      evidenceType: defaultEvidenceType,
+      paymentMethod: defaultPaymentMethod,
+      confidenceNote: '자본적 지출(자산증가 수리) 자동 인식',
+    };
+  }
+  if (/(도배|장판|페인트|청소|입주청소|철물|조명|전등|열쇠|도어락|수선|소모품|다이소|홈플러스|이마트|쿠팡)/.test(hay)) {
+    return {
+      auctionCategory: '수익적지출(수선)',
+      evidenceType: defaultEvidenceType,
+      paymentMethod: defaultPaymentMethod,
+      confidenceNote: '수익적 지출(당기 수선비) 자동 인식',
+    };
+  }
+  if (/(대출이자|이자납부|여신이자|경락잔금|주택담보|주담대|금융이자|대출수수료|근저당|원리금이자|이자)/.test(hay)) {
+    return {
+      auctionCategory: '대출이자',
+      evidenceType: defaultEvidenceType,
+      paymentMethod: defaultPaymentMethod,
+      confidenceNote: '대출이자·금융비용 자동 인식',
+    };
+  }
+  if (/(재산세|종합부동산세|종부세|관리비|아파트관리|화재보험|자동차보험|삼성화재|현대해상|db손해|kb손해|한전|한국전력|도시가스|수도요금|보험료)/.test(hay)) {
+    return {
+      auctionCategory: '보유관리·보험',
+      evidenceType: /(재산세|종부세|종합부동산세)/.test(hay) ? 'tax_notice' : defaultEvidenceType,
+      paymentMethod: defaultPaymentMethod,
+      confidenceNote: '보유 관리비·보험·보유세 자동 인식',
+    };
+  }
+  if (/(취득중개|매수중개|매입중개)/.test(hay)) {
+    return {
+      auctionCategory: '취득 중개보수',
+      evidenceType: defaultEvidenceType,
+      paymentMethod: defaultPaymentMethod,
+      confidenceNote: '취득 중개보수(취득원가) 자동 인식',
+    };
+  }
+  if (/(공인중개|중개사|중개사무소|부동산중개|복비|중개보수|중개수수료)/.test(hay)) {
+    return {
+      auctionCategory: '중개보수',
+      evidenceType: defaultEvidenceType,
+      paymentMethod: defaultPaymentMethod,
+      confidenceNote: '공인중개사 중개보수 자동 인식',
+    };
+  }
+  if (/(법원경매|매각대금|낙찰잔금|경매잔금|온비드|캠코|매매대금|매매잔금|법원보관금|경매보증금)/.test(hay)) {
+    return {
+      auctionCategory: '낙찰가/잔금',
+      evidenceType: 'tax_notice',
+      paymentMethod: statementKind === 'card' ? 'card' : 'court',
+      confidenceNote: '낙찰가·매매잔금 자동 인식 (취득원가)',
+    };
+  }
+
+  return {
+    auctionCategory: '기타비용',
+    evidenceType: defaultEvidenceType,
+    paymentMethod: defaultPaymentMethod,
+    confidenceNote: '일반 지출 (필요 시 세부 항목을 변경하세요)',
+  };
+}
+
+function normalizeMatchName(s: string): string {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[\s()[\]주식회사(주)·\-_]/g, '');
+}
+
+function findDuplicateEntry(
+  candidate: {
+    transactionDate: string;
+    totalAmount: number;
+    counterpartyName: string;
+    description: string;
+    flow: TransactionFlow;
+  },
+  existingEntries: LedgerEntry[]
+): LedgerEntry | null {
+  const candCp = normalizeMatchName(candidate.counterpartyName);
+  const candDesc = normalizeMatchName(candidate.description);
+
+  for (const e of existingEntries) {
+    if (e.transactionDate !== candidate.transactionDate) continue;
+    if (Math.abs(e.totalAmount - candidate.totalAmount) > 0) continue;
+    const entryFlow: TransactionFlow = e.ledgerSection === 'income' ? 'income' : 'expense';
+    if (entryFlow !== candidate.flow) continue;
+
+    const exCp = normalizeMatchName(e.counterpartyName);
+    const exDesc = normalizeMatchName(e.description);
+    if (!candCp || !exCp) return e;
+    if (candCp === exCp || candCp.includes(exCp) || exCp.includes(candCp)) return e;
+    if (candDesc && exDesc && (candDesc.includes(exDesc) || exDesc.includes(candDesc))) return e;
+  }
+  return null;
+}
+
+/** Recompute tax fields when user edits category / flow / caseId in the import preview table */
+export function reclassifyStatementRow(
+  row: ParsedStatementRow,
+  patch: Partial<Pick<ParsedStatementRow, 'auctionCategory' | 'caseId' | 'vatAmount' | 'evidenceType' | 'paymentMethod'>>,
+  cases: AuctionCase[],
+  profile: UserProfile | null
+): ParsedStatementRow {
+  const nextCategory = patch.auctionCategory ?? row.auctionCategory;
+  const catDef = findCategoryDef(nextCategory);
+  const nextFlow: TransactionFlow = catDef.flow;
+  const nextCaseId = patch.caseId ?? row.caseId;
+  const nextEvidenceType = patch.evidenceType ?? row.evidenceType;
+  const nextPaymentMethod = patch.paymentMethod ?? row.paymentMethod;
+  const nextVat = Math.max(0, Math.min(row.totalAmount, Math.round(patch.vatAmount ?? row.vatAmount)));
+  const nextSupply = Math.max(0, row.totalAmount - nextVat);
+
+  const targetCase = cases.find((c) => c.id === nextCaseId);
+  const cls = classifyAuctionExpense(
+    {
+      auctionCategory: nextCategory,
+      totalAmount: row.totalAmount,
+      vatAmount: nextVat,
+      evidenceType: nextEvidenceType,
+    },
+    targetCase,
+    profile
+  );
+
+  return {
+    ...row,
+    flow: nextFlow,
+    auctionCategory: cls.auctionCategory,
+    caseId: nextCaseId,
+    evidenceType: nextEvidenceType,
+    paymentMethod: nextPaymentMethod,
+    vatAmount: nextVat,
+    supplyAmount: nextSupply,
+    ledgerSection: cls.ledgerSection,
+    expenditureNature: cls.expenditureNature,
+    isVatDeductible: cls.isVatDeductible,
+    warningFlags: cls.warningFlags,
+  };
+}
+
+/**
+ * Parse a Korean bank (.xlsx/.csv) or credit card (.xlsx/.csv) transaction export file
+ * and auto-classify every row for 1-click batch posting into 부동산 장부.
+ */
+export async function parseBankCardStatementFile(
+  file: StatementFileLike,
+  opts: {
+    existingEntries: LedgerEntry[];
+    cases: AuctionCase[];
+    profile: UserProfile | null;
+    defaultCaseId: string;
+  }
+): Promise<StatementParseResult> {
+  const warnings: string[] = [];
+  const lowerName = file.name.toLowerCase();
+  const buffer = await file.arrayBuffer();
+
+  let grid: string[][] = [];
+  let detectedEncoding: 'xlsx' | 'utf-8' | 'euc-kr' = 'utf-8';
+
+  if (lowerName.endsWith('.xlsx')) {
+    detectedEncoding = 'xlsx';
+    grid = await parseXlsxGrid(buffer);
+  } else if (lowerName.endsWith('.xls')) {
+    throw new Error(
+      '구버전 .xls 파일은 브라우저에서 직접 읽을 수 없습니다. 엑셀에서 [다른 이름으로 저장 → .xlsx 또는 .csv]로 변환한 뒤 다시 올려 주세요.'
+    );
+  } else {
+    const decoded = decodeTextWithKoreanFallback(new Uint8Array(buffer));
+    detectedEncoding = decoded.encoding;
+    grid = parseDelimitedText(decoded.text);
+  }
+
+  if (grid.length === 0) {
+    throw new Error('파일에서 거래내역 데이터를 찾지 못했습니다. 비어 있거나 암호화된 파일인지 확인해 주세요.');
+  }
+
+  // Scan top 25 rows to locate the actual table header (skipping bank/card account info preamble)
+  let bestRowIdx = -1;
+  let bestScore = 0;
+  let colMap: ColumnMap | null = null;
+
+  const scanLimit = Math.min(grid.length, 25);
+  for (let r = 0; r < scanLimit; r++) {
+    const scored = scoreHeaderRow(grid[r]);
+    if (scored.score > bestScore) {
+      bestScore = scored.score;
+      bestRowIdx = r;
+      colMap = scored.map;
+    }
+  }
+
+  if (bestRowIdx === -1 || !colMap) {
+    throw new Error(
+      '거래일자 및 금액(출금·입금·승인금액) 컬럼 헤더를 자동으로 찾지 못했습니다. 은행·카드사에서 내려받은 거래내역 원본 .xlsx 또는 .csv 파일인지 확인해 주세요.'
+    );
+  }
+
+  const headerCells = grid[bestRowIdx];
+  const headerJoin = headerCells.join(' ').toLowerCase();
+  const hasBankDualCols = colMap.withdrawal >= 0 && colMap.deposit >= 0;
+  const looksLikeCardHeader =
+    /(가맹점|승인금액|이용금액|승인번호|카드|할부)/.test(headerJoin) ||
+    /(카드|card|신한카드|삼성카드|현대카드|국민카드|하나카드|롯데카드|우리카드|bc)/.test(lowerName);
+
+  const statementKind: StatementKind = hasBankDualCols
+    ? 'bank'
+    : looksLikeCardHeader
+      ? 'card'
+      : colMap.withdrawal >= 0 || colMap.deposit >= 0
+        ? 'bank'
+        : 'card';
+
+  const targetCase = opts.cases.find((c) => c.id === opts.defaultCaseId);
+  const parsedRows: ParsedStatementRow[] = [];
+  let skippedRows = 0;
+
+  for (let r = bestRowIdx + 1; r < grid.length; r++) {
+    const row = grid[r];
+    if (!row || row.every((c) => !c)) continue;
+
+    const rawDate = row[colMap.date] || '';
+    const isoDate = normalizeKoreanDate(rawDate);
+    if (!isoDate) {
+      // Summary/footer row (e.g. 합계, 총계, 잔액) -> skip quietly
+      skippedRows++;
+      continue;
+    }
+
+    const rawCp = colMap.counterparty >= 0 ? row[colMap.counterparty] || '' : '';
+    const rawDesc = colMap.description >= 0 ? row[colMap.description] || '' : '';
+    const rawExtra = colMap.extraMemo >= 0 ? row[colMap.extraMemo] || '' : '';
+    const rawStatus = colMap.status >= 0 ? row[colMap.status] || '' : '';
+    const rawFlowType = colMap.flowType >= 0 ? row[colMap.flowType] || '' : '';
+    const rawBizNo = colMap.bizNo >= 0 ? normalizeBizNo(row[colMap.bizNo] || '') : '';
+
+    let flow: TransactionFlow = 'expense';
+    let totalAmount = 0;
+    let negativeCancellation = false;
+
+    if (colMap.withdrawal >= 0 || colMap.deposit >= 0) {
+      const withdrawVal = colMap.withdrawal >= 0 ? parseKoreanAmount(row[colMap.withdrawal] || '') : 0;
+      const depositVal = colMap.deposit >= 0 ? parseKoreanAmount(row[colMap.deposit] || '') : 0;
+
+      if (Math.abs(depositVal) > 0 && Math.abs(withdrawVal) === 0) {
+        flow = 'income';
+        totalAmount = Math.abs(depositVal);
+      } else if (Math.abs(withdrawVal) > 0) {
+        flow = 'expense';
+        totalAmount = Math.abs(withdrawVal);
+      } else if (colMap.amount >= 0) {
+        const amt = parseKoreanAmount(row[colMap.amount] || '');
+        totalAmount = Math.abs(amt);
+        if (/(입금|수입|\+)/.test(rawFlowType) || (statementKind === 'bank' && amt > 0 && !/(출금|지급)/.test(rawFlowType))) {
+          flow = 'income';
+        }
+      }
+    } else if (colMap.amount >= 0) {
+      const amt = parseKoreanAmount(row[colMap.amount] || '');
+      if (statementKind === 'card') {
+        if (amt < 0) negativeCancellation = true;
+        flow = 'expense';
+        totalAmount = Math.abs(amt);
+      } else {
+        if (/(입금|수입)/.test(rawFlowType)) {
+          flow = 'income';
+          totalAmount = Math.abs(amt);
+        } else if (/(출금|지급)/.test(rawFlowType)) {
+          flow = 'expense';
+          totalAmount = Math.abs(amt);
+        } else {
+          flow = amt > 0 ? 'income' : 'expense';
+          totalAmount = Math.abs(amt);
+        }
+      }
+    }
+
+    if (totalAmount <= 0) {
+      skippedRows++;
+      continue;
+    }
+
+    // Cancellation / refund check
+    const statusText = `${rawStatus} ${rawDesc} ${rawCp}`.toLowerCase();
+    const isCancelled =
+      negativeCancellation || /(승인취소|매입취소|결제취소|거래취소|부분취소|취소|환불|승인거절)/.test(statusText);
+
+    // Explicit VAT ONLY if the file provides a dedicated VAT column (NEVER auto-guessed!)
+    let vatAmount = 0;
+    let hasExplicitVat = false;
+    if (colMap.vat >= 0) {
+      const explicitVat = Math.abs(parseKoreanAmount(row[colMap.vat] || ''));
+      if (explicitVat > 0 && explicitVat < totalAmount) {
+        vatAmount = explicitVat;
+        hasExplicitVat = true;
+      }
+    }
+    const supplyAmount = Math.max(0, totalAmount - vatAmount);
+
+    const counterpartyName = (rawCp || rawDesc || rawExtra || (statementKind === 'card' ? '카드 가맹점' : '은행 거래처')).trim();
+    const descriptionParts = [rawDesc, rawExtra]
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0 && p !== counterpartyName);
+    const description =
+      descriptionParts.length > 0
+        ? `${counterpartyName} (${descriptionParts.join(' · ')})`
+        : counterpartyName;
+
+    const auto = autoClassifyStatementText(
+      flow,
+      `${counterpartyName} ${rawDesc} ${rawExtra} ${rawFlowType}`,
+      statementKind
+    );
+
+    const cls = classifyAuctionExpense(
+      {
+        auctionCategory: auto.auctionCategory,
+        totalAmount,
+        vatAmount,
+        evidenceType: auto.evidenceType,
+      },
+      targetCase,
+      opts.profile
+    );
+
+    const dup = findDuplicateEntry(
+      {
+        transactionDate: isoDate,
+        totalAmount,
+        counterpartyName,
+        description,
+        flow,
+      },
+      opts.existingEntries
+    );
+
+    const selected = !isCancelled && !dup;
+
+    parsedRows.push({
+      rowId: `stmt-${r}-${isoDate}-${totalAmount}`,
+      sourceRowNumber: r + 1,
+      statementKind,
+      transactionDate: isoDate,
+      flow,
+      counterpartyName,
+      counterpartyBizNo: rawBizNo,
+      description,
+      totalAmount,
+      supplyAmount,
+      vatAmount,
+      hasExplicitVat,
+      paymentMethod: auto.paymentMethod,
+      evidenceType: auto.evidenceType,
+      auctionCategory: cls.auctionCategory,
+      ledgerSection: cls.ledgerSection,
+      expenditureNature: cls.expenditureNature,
+      isVatDeductible: cls.isVatDeductible,
+      warningFlags: cls.warningFlags,
+      caseId: opts.defaultCaseId,
+      isCancelled,
+      isDuplicate: Boolean(dup),
+      duplicateReason: dup ? `기존 장부 ${dup.evidenceCode} (${dup.transactionDate})와 날짜·금액·거래처 중복` : undefined,
+      confidenceNote: auto.confidenceNote,
+      selected,
+      memo: `[${statementKind === 'card' ? '카드내역' : '은행내역'} 자동업로드: ${file.name}]`,
+    });
+  }
+
+  if (parsedRows.length === 0) {
+    warnings.push('인식된 유효 거래 행이 0건입니다. 날짜 형식과 금액 컬럼을 확인해 주세요.');
+  }
+
+  if (colMap.vat < 0) {
+    warnings.push('업로드 파일에 별도 부가세 컬럼이 없어 부가세는 0원(미자동입력)으로 설정되었습니다. 공제 대상 과세 건만 필요 시 수정해 주세요.');
+  }
+
+  return {
+    fileName: file.name,
+    statementKind,
+    detectedEncoding,
+    headerRowIndex: bestRowIdx + 1,
+    detectedHeaders: headerCells.filter(Boolean),
+    rows: parsedRows,
+    skippedRows,
+    warnings,
+  };
+}
+
+/** Generate a realistic Korean bank or card CSV sample for 1-click user testing */
+export function generateSampleStatementCsv(kind: StatementKind): string {
+  if (kind === 'bank') {
+    return [
+      '은행 거래내역 조회 결과 (샘플)',
+      '계좌번호,110-123-456789,조회기간,2026-04-01 ~ 2026-04-30',
+      '',
+      '거래일시,적요,기재내용,찾으신금액,맡기신금액,거래후잔액,비고',
+      '2026.04.03 10:15:00,지방세납부,위택스 취득세 납부,4620000,0,85380000,강남구청',
+      '2026.04.05 14:22:10,계좌이체,한빛법무사사무소 소유권이전 등기비,880000,0,84500000,등기비용',
+      '2026.04.10 09:00:05,자동이체,KB국민은행 경락잔금 대출이자,1120000,0,83380000,4월분 이자',
+      '2026.04.15 11:30:00,타행입금,홍길동 4월 월세 임대료,0,1650000,85030000,임대수입',
+      '2026.04.22 16:40:00,계좌이체,강남공인중개사 중개보수,1320000,0,83710000,매도복비',
+      '합계,,,7940000,1650000,,',
+    ].join('\n');
+  }
+
+  return [
+    '법인/사업자 신용카드 이용내역서 (샘플)',
+    '카드번호,4579-****-****-1234,이용기간,2026-04-01 ~ 2026-04-30',
+    '',
+    '이용일자,가맹점명,가맹점사업자번호,승인금액,부가세,승인상태,비고',
+    '2026-04-06,KCC창호 샷시시공,123-45-67890,3300000,300000,정상매입,거실 샷시 교체',
+    '2026-04-08,깔끔도배장판,234-56-78901,950000,0,정상매입,방 도배 및 장판',
+    '2026-04-09,깔끔도배장판,234-56-78901,-950000,0,승인취소,중복결제 취소건',
+    '2026-04-12,삼성화재 주택화재보험,345-67-89012,145000,0,정상매입,화재보험료',
+    '2026-04-18,반짝입주청소,456-78-90123,380000,0,정상매입,준공청소',
+  ].join('\n');
+}

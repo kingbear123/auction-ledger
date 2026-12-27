@@ -14,6 +14,7 @@ import {
 import type { AuctionCase, AuctionDocument, DocumentBlob } from '../types/domain';
 import { compressImageForStorage, type CompressedImageResult } from '../lib/koreanOcrParser';
 import { fetchDocumentBlob } from '../lib/firestoreRepo';
+import { MobileQrInstallCard } from './MobileQrInstallCard';
 
 interface QueuedPhoto {
   localId: string;
@@ -156,6 +157,9 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      {/* Mobile Receipt Quick-Send & PWA App Install QR Code */}
+      <MobileQrInstallCard compact defaultMode="receipt_inbox" />
+
       {/* Part 1: Mobile-First 1-Second Photo Send Box */}
       <div className="card">
         <div className="card-header" style={{ marginBottom: 14 }}>

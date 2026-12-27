@@ -14,6 +14,7 @@ import { BUSINESS_TYPE_LABELS } from '../lib/taxBookkeepingEngine';
 import { formatBusinessFolderName } from '../services/googleDrive';
 import { GoogleAuthButton } from './GoogleAuthButton';
 import type { LegalTab } from './LegalModal';
+import { MobileQrInstallCard } from './MobileQrInstallCard';
 
 interface SettingsViewProps {
   activeBusiness: BusinessEntity | null;
@@ -251,6 +252,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Mobile Receipt Quick-Send & PWA App Install QR Code */}
+      <MobileQrInstallCard compact defaultMode="pwa_install" />
 
       {/* Play Store Mandatory Account, Privacy, Terms & Full Data Deletion Controls (Mobile & Desktop) */}
       <div className="card">

@@ -96,6 +96,7 @@ describe('2026 Korean Real-Estate Tax Engine (취득세 · 재산세 · 종부�
         exclusiveAreaSqm: 84,
         isRegulatedArea: false,
         zongbuExcluded: false,
+        ownershipSharePct: 100,
         status: 'holding',
       },
     ];
@@ -134,6 +135,7 @@ describe('2026 Korean Real-Estate Tax Engine (취득세 · 재산세 · 종부�
         exclusiveAreaSqm: 84,
         isRegulatedArea: true,
         zongbuExcluded: false,
+        ownershipSharePct: 100,
         status: 'holding',
       },
       {
@@ -148,6 +150,7 @@ describe('2026 Korean Real-Estate Tax Engine (취득세 · 재산세 · 종부�
         exclusiveAreaSqm: 59,
         isRegulatedArea: false,
         zongbuExcluded: true,
+        ownershipSharePct: 100,
         status: 'holding',
       },
     ];
@@ -224,5 +227,97 @@ describe('2026 Korean Real-Estate Tax Engine (취득세 · 재산세 · 종부�
     expect(ics).toContain('BEGIN:VEVENT');
     expect(ics).toContain('TRIGGER:-P7D');
     expect(ics).toContain('END:VCALENDAR');
+  });
+
+  test('RT-5: Joint ownership (공동명의 50:50) apportions 취득세/재산세 accurately and applies per-person 9억 종부세 deduction', () => {
+    // 1) 취득세: 8억원 주택 50:50 공동명의 -> 세율은 전체 8억원 구간(2.33%), 과세표준은 본인 지분 4억원!
+    const fullAcq = calculateAcquisitionTax({
+      propertyKind: 'housing',
+      acquisitionPrice: 800_000_000,
+      exclusiveAreaSqm: 84,
+      isCorporate: false,
+      ownedHousingCountBefore: 0,
+      isRegulatedArea: false,
+      isLowPriceUnder100M: false,
+      ownershipSharePct: 100,
+    });
+    const halfAcq = calculateAcquisitionTax({
+      propertyKind: 'housing',
+      acquisitionPrice: 800_000_000,
+      exclusiveAreaSqm: 84,
+      isCorporate: false,
+      ownedHousingCountBefore: 0,
+      isRegulatedArea: false,
+      isLowPriceUnder100M: false,
+      ownershipSharePct: 50,
+    });
+    expect(Math.abs(halfAcq.baseTaxRate - fullAcq.baseTaxRate)).toBeLessThan(0.0001);
+    expect(halfAcq.taxableBase).toBe(400_000_000);
+    expect(Math.abs(halfAcq.totalTax - Math.round(fullAcq.totalTax / 2))).toBeLessThan(25);
+
+    // 2) 재산세 & 종부세: 공시가격 16억원 주택 1채 부부 50:50 공동명의
+    //    - 재산세: 물건 전체 산출 후 50% 안분
+    //    - 종부세: 본인 지분 공시가격 8억원 <= 인별 기본공제 9억원 -> 종부세 0원!
+    const soleItem: HeldPropertyTaxItem[] = [
+      {
+        caseId: 'joint-1',
+        caseNumber: '1',
+        title: '반포 아파트',
+        address: '서울특별시 서초구',
+        kind: 'housing',
+        acquisitionPrice: 2_200_000_000,
+        officialPrice: 1_600_000_000,
+        isEstimatedOfficialPrice: false,
+        exclusiveAreaSqm: 84,
+        isRegulatedArea: true,
+        zongbuExcluded: false,
+        ownershipSharePct: 100,
+        status: 'holding',
+      },
+    ];
+    const jointHalfItem: HeldPropertyTaxItem[] = [
+      { ...soleItem[0], ownershipSharePct: 50 },
+    ];
+
+    const soleProp = calculatePropertyTaxPortfolio(soleItem, {
+      isCorporate: false,
+      isSingleHouseholdOneHouse: true,
+      includeUrbanAreaTax: true,
+    });
+    const halfProp = calculatePropertyTaxPortfolio(jointHalfItem, {
+      isCorporate: false,
+      isSingleHouseholdOneHouse: true,
+      includeUrbanAreaTax: true,
+    });
+    expect(halfProp.rows[0].ownershipSharePct).toBe(50);
+    expect(Math.abs(halfProp.totalAnnualPropertyTax - Math.round(soleProp.totalAnnualPropertyTax / 2))).toBeLessThan(35);
+
+    // 단독명의(16억) 1세대1주택(12억 공제) -> 4억 초과분 과세 발생!
+    const soleZongbu = calculateComprehensiveTaxPortfolio(soleItem, {
+      isCorporate: false,
+      isSingleHouseholdOneHouse: true,
+      ownerAge: 45,
+      holdingYears: 3,
+      housingFairMarketRatio: 0.6,
+      extraOwnedHousingCount: 0,
+      extraHousingOfficialPrice: 0,
+    });
+    expect(soleZongbu.isTaxable).toBe(true);
+    expect(soleZongbu.totalZongbuDue).toBeGreaterThan(0);
+
+    // 공동명의 50%(본인 지분 8억) 인별 9억 공제 -> 종부세 0원!
+    const halfZongbu = calculateComprehensiveTaxPortfolio(jointHalfItem, {
+      isCorporate: false,
+      isSingleHouseholdOneHouse: false,
+      ownerAge: 45,
+      holdingYears: 3,
+      housingFairMarketRatio: 0.6,
+      extraOwnedHousingCount: 0,
+      extraHousingOfficialPrice: 0,
+    });
+    expect(halfZongbu.totalHousingOfficialPrice).toBe(800_000_000);
+    expect(halfZongbu.housingBasicDeduction).toBe(900_000_000);
+    expect(halfZongbu.isTaxable).toBe(false);
+    expect(halfZongbu.totalZongbuDue).toBe(0);
   });
 });

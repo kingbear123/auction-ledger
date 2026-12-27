@@ -64,6 +64,7 @@ const TAB_LABELS: Record<HelpNavTarget, string> = {
   property_tax: '보유세·취득세',
   export: '직접신고·원본PDF',
   settings: '사업자 설정',
+  guide: '사용 설명서',
 };
 
 export const HelpBotWidget: React.FC<HelpBotWidgetProps> = ({

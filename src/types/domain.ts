@@ -114,6 +114,8 @@ export interface CaseMetadata {
   isRegulatedArea?: boolean;
   /** 종부세 합산배제 여부 (등록 임대주택·주택신축판매업 재고 등) */
   zongbuExcluded?: boolean;
+  /** 공동명의 지분율 (1~100%, 기본 100% 단독명의 / 부부 공동명의 50%) */
+  ownershipSharePct?: number;
   // Vehicle
   plateNumber?: string;
   modelYear?: string;

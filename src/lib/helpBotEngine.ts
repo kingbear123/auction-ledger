@@ -10,7 +10,14 @@ import {
   normalizeAccountingConfig,
 } from './taxBookkeepingEngine';
 
-export type HelpNavTarget = 'cases' | 'inbox' | 'ledger' | 'property_tax' | 'export' | 'settings';
+export type HelpNavTarget =
+  | 'cases'
+  | 'inbox'
+  | 'ledger'
+  | 'property_tax'
+  | 'export'
+  | 'settings'
+  | 'guide';
 
 export type HelpQuickAction =
   | { type: 'navigate'; tab: HelpNavTarget; label: string }
@@ -405,15 +412,32 @@ const KNOWLEDGE_BASE: HelpKnowledgeEntry[] = [
     actions: [{ type: 'navigate', tab: 'export', label: '기초잔액 설정으로 이동' }],
   },
   {
-    id: 'kb_mobile_pc_flow',
-    title: '모바일에서 사진만 찍고 PC에서 장부 정리하는 법',
-    keywords: ['모바일', '스마트폰', '핸드폰', '카메라', '사진', '빠른전송', 'pc', '컴퓨터', '앱설치'],
-    body: '현장이나 이동 중에는 모바일 [빠른전송] 탭에서 영수증·서류 사진만 찍어 올리고, 나중에 PC에서 같은 구글 계정으로 로그인해 한 번에 금액·항목을 정리할 수 있습니다.',
+    id: 'kb_bank_card_import',
+    title: '은행 뱅킹 · 카드 거래내역 파일(.xlsx/.csv) 업로드 자동 기장',
+    keywords: ['은행', '뱅킹', '카드', '거래내역', '엑셀', 'csv', 'xlsx', '업로드', '일괄', '자동처리', '자동기장'],
+    body: '[세무 장부 원장] 상단의 [은행·카드 내역 업로드] 버튼에 은행 인터넷뱅킹이나 카드사에서 내려받은 .xlsx / .csv 파일을 올리면 수입·지출·세무항목이 자동으로 인식됩니다.',
     bullets: [
-      '별도 앱 설치 없이 크롬/사파리 메뉴의 [홈 화면에 추가]를 누르면 앱처럼 바로 열립니다.',
-      '모바일에서 찍은 사진은 [빠른전송] 보관함에 대기하다가, PC에서 클릭 한 번으로 자동인식(OCR) 후 장부에 기장됩니다.',
+      '한국 은행·카드사 특유의 상단 계좌 요약행과 EUC-KR 한글 인코딩을 자동 처리하며, 카드 승인취소·기존 장부 중복건은 자동으로 체크 해제됩니다.',
+      '취득세·법무사·대출이자·월세수입·샷시(자본적지출)·도배(수익적지출) 등이 자동 분류되며, 부가세는 실수 방지를 위해 파일에 별도 부가세 컬럼이 없으면 0원으로 유지됩니다.',
     ],
-    actions: [{ type: 'navigate', tab: 'inbox', label: '빠른전송함 열기' }],
+    actions: [
+      { type: 'navigate', tab: 'ledger', label: '세무 장부에서 업로드 열기' },
+      { type: 'navigate', tab: 'guide', label: '상세 사용 설명서 보기' },
+    ],
+  },
+  {
+    id: 'kb_mobile_pc_flow',
+    title: '모바일 앱 설치 QR코드 & 영수증 빠른전송 → PC 장부 정리',
+    keywords: ['모바일', '스마트폰', '핸드폰', '카메라', '사진', '빠른전송', 'pc', '컴퓨터', '앱설치', 'qr', 'qr코드', '설명서'],
+    body: 'PC 화면의 [모바일 전송함], [사업자 · 설정], 또는 [사용 설명서]에 표시된 QR코드를 스마트폰 카메라로 찍으면 별도 앱스토어 없이 1초 만에 영수증 촬영 화면이 열립니다.',
+    bullets: [
+      '안드로이드 크롬은 [앱 설치], 아이폰 사파리는 [공유 → 홈 화면에 추가]를 누르면 홈 화면 앱처럼 바로 실행됩니다.',
+      '현장에서 찍은 영수증은 [모바일 전송함]에 대기하다가, PC에서 클릭 한 번으로 OCR 자동인식 후 장부에 기장됩니다.',
+    ],
+    actions: [
+      { type: 'navigate', tab: 'inbox', label: '빠른전송함 · QR코드 열기' },
+      { type: 'navigate', tab: 'guide', label: '상세 사용 설명서 보기' },
+    ],
   },
   {
     id: 'kb_case_tank_court',
@@ -543,6 +567,13 @@ export function getContextualQuickPrompts(activeTab: HelpNavTarget): string[] {
         '다른 사람에게 배포해도 내 데이터는 공유되지 않나요?',
         '구동에 별도 프로그램이 필요한가요?',
         '화면이 옛날 버전으로 보이거나 오류가 날 때',
+      ];
+    case 'guide':
+      return [
+        '은행·카드 거래내역 파일 업로드 자동 기장 방법',
+        '모바일 앱 설치 QR코드 및 영수증 빠른전송 방법',
+        '매출 8천만원 이상 복식부기 기준 및 원본 PDF 출력',
+        '취득세·재산세·종부세 계산 근거 및 공동명의 지분율',
       ];
   }
 }

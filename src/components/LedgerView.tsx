@@ -10,6 +10,7 @@ import {
   Scale,
   Search,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type { AuctionCase, AuctionDocument, LedgerEntry, LedgerSection, UserProfile } from '../types/domain';
 import {
@@ -28,6 +29,7 @@ interface LedgerViewProps {
   documents: AuctionDocument[];
   profile?: UserProfile | null;
   onOpenCapture: (flow?: TransactionFlow) => void;
+  onOpenStatementImport?: () => void;
   onEditEntry: (entry: LedgerEntry) => void;
   onToggleVerified: (entry: LedgerEntry) => void;
   onDeleteEntry: (entryId: string) => void;
@@ -41,6 +43,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   documents,
   profile = null,
   onOpenCapture,
+  onOpenStatementImport,
   onEditEntry,
   onToggleVerified,
   onDeleteEntry,
@@ -184,6 +187,17 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         </label>
 
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {onOpenStatementImport && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ borderColor: '#0284C7', color: '#0369A1', background: '#F0F9FF' }}
+              onClick={onOpenStatementImport}
+            >
+              <Upload size={15} />
+              은행·카드 내역 업로드
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -208,9 +222,20 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         <div className="empty-state">
           <h3>조회된 장부 내역이 없습니다</h3>
           <p>
-            수입 또는 지출을 선택해 직접 세무 기장하거나, 영수증·고지서를 촬영해 자동으로 장부에 기록해 보세요.
+            은행·카드 거래내역(.xlsx/.csv)을 한 번에 올려 자동 기장하거나, 영수증·고지서를 촬영해 장부에 기록해 보세요.
           </p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {onOpenStatementImport && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ borderColor: '#0284C7', color: '#0369A1', background: '#F0F9FF' }}
+                onClick={onOpenStatementImport}
+              >
+                <Upload size={16} />
+                은행·카드 내역 파일 자동기장
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-primary"

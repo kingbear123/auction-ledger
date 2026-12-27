@@ -14,6 +14,8 @@ export interface HeldPropertyTaxItem {
   exclusiveAreaSqm: number;
   isRegulatedArea: boolean;
   zongbuExcluded: boolean;
+  /** 공동명의 내 지분율 (1~100%, 기본 100%) */
+  ownershipSharePct: number;
   acquisitionDate?: string;
   status: AuctionCase['status'];
 }
@@ -30,11 +32,14 @@ export interface AcquisitionTaxInput {
   isLowPriceUnder100M: boolean;
   /** 생애최초 주택 취득 감면 (최대 200만 원 / 청년·확대 300만 원) */
   firstTimeReliefLimit?: number;
+  /** 공동명의 내 지분율 (1~100%, 기본 100%) */
+  ownershipSharePct?: number;
   acquisitionDate?: string;
 }
 
 export interface AcquisitionTaxResult {
   taxableBase: number;
+  ownershipSharePct: number;
   resultingHousingCount: number;
   baseTaxRate: number;
   localEducationTaxRate: number;
@@ -55,6 +60,8 @@ export interface PropertyTaxRowResult {
   title: string;
   kind: RealEstateTaxKind;
   officialPrice: number;
+  ownershipSharePct: number;
+  myOfficialPriceShare: number;
   isEstimatedOfficialPrice: boolean;
   fairMarketRatio: number;
   taxBase: number;
@@ -191,6 +198,12 @@ export function inferRealEstateTaxKind(c: AuctionCase): RealEstateTaxKind {
   return 'housing';
 }
 
+function clampSharePct(raw?: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 100;
+  return Math.min(100, Math.max(1, Math.round(n * 100) / 100));
+}
+
 /** Extract active (non-sold) real-estate holdings from registered cases */
 export function buildHeldRealEstatePortfolio(cases: AuctionCase[]): HeldPropertyTaxItem[] {
   return cases
@@ -218,6 +231,7 @@ export function buildHeldRealEstatePortfolio(cases: AuctionCase[]): HeldProperty
         exclusiveAreaSqm: Number(c.metadata?.exclusiveAreaSqm || 84),
         isRegulatedArea: inferredRegulated,
         zongbuExcluded: Boolean(c.metadata?.zongbuExcluded),
+        ownershipSharePct: clampSharePct(c.metadata?.ownershipSharePct),
         acquisitionDate: c.balanceDueDate || c.bidDate || undefined,
         status: c.status,
       };
@@ -228,12 +242,19 @@ export function buildHeldRealEstatePortfolio(cases: AuctionCase[]): HeldProperty
 // 1. 보유부동산에 따른 취득세 계산 (지방세법 제11조 · 제13조의2 · 제13조의3)
 // ============================================================================
 export function calculateAcquisitionTax(input: AcquisitionTaxInput): AcquisitionTaxResult {
-  const price = Math.max(0, Math.round(input.acquisitionPrice || 0));
+  const wholePrice = Math.max(0, Math.round(input.acquisitionPrice || 0));
+  const ownershipSharePct = clampSharePct(input.ownershipSharePct);
+  const price = roundWon(wholePrice * (ownershipSharePct / 100));
   const area = Math.max(0, Number(input.exclusiveAreaSqm || 84));
   const isOver85 = area > 85;
   const ownedBefore = Math.max(0, Math.floor(input.ownedHousingCountBefore || 0));
   const resultingHousingCount = input.propertyKind === 'housing' ? ownedBefore + 1 : ownedBefore;
   const advisoryNotes: string[] = [];
+  if (ownershipSharePct < 100) {
+    advisoryNotes.push(
+      `공동명의 내 지분율 ${ownershipSharePct}% 기준 취득가액 ${price.toLocaleString('ko-KR')}원(전체 ${wholePrice.toLocaleString('ko-KR')}원)으로 안분 산출했습니다. (주택 6~9억 비례세율은 전체 주택가액 기준 적용)`
+    );
+  }
 
   let baseTaxRate = 0.04;
   let localEducationTaxRate = 0.004;
@@ -290,7 +311,7 @@ export function calculateAcquisitionTax(input: AcquisitionTaxInput): Acquisition
         : '비조정대상지역 3주택 중과세율 (8%)';
       advisoryNotes.push('일시적 2주택(종전주택 3년 이내 처분) 요건 충족 시 일반세율(1~3%) 적용이 가능합니다.');
     } else {
-      baseTaxRate = computeGeneralHousingRate(price);
+      baseTaxRate = computeGeneralHousingRate(wholePrice);
       localEducationTaxRate = Math.round(baseTaxRate * 0.1 * 100000) / 100000;
       ruralSpecialTaxRate = isOver85 ? 0.002 : 0;
       ruleLabel = input.isLowPriceUnder100M
@@ -302,7 +323,7 @@ export function calculateAcquisitionTax(input: AcquisitionTaxInput): Acquisition
       if (
         !input.isCorporate &&
         resultingHousingCount === 1 &&
-        price <= 1_200_000_000 &&
+        wholePrice <= 1_200_000_000 &&
         (input.firstTimeReliefLimit || 0) > 0
       ) {
         firstTimeDiscount = Math.min(roundWon(price * baseTaxRate), Math.round(input.firstTimeReliefLimit || 0));
@@ -330,6 +351,7 @@ export function calculateAcquisitionTax(input: AcquisitionTaxInput): Acquisition
 
   return {
     taxableBase: price,
+    ownershipSharePct,
     resultingHousingCount,
     baseTaxRate,
     localEducationTaxRate,
@@ -407,22 +429,31 @@ export function calculatePropertyTaxPortfolio(
       }
     }
 
-    const taxBase = roundWon(h.officialPrice * fairMarketRatio);
-    let basePropertyTax = 0;
+    const sharePct = clampSharePct(h.ownershipSharePct);
+    const shareRatio = sharePct / 100;
+    const myOfficialPriceShare = roundWon(h.officialPrice * shareRatio);
+    const wholeTaxBase = roundWon(h.officialPrice * fairMarketRatio);
+    let wholeBasePropertyTax = 0;
 
     if (h.kind === 'housing') {
-      basePropertyTax = calcHousingPropertyBaseTax(taxBase, isOneHouseSpecial);
+      wholeBasePropertyTax = calcHousingPropertyBaseTax(wholeTaxBase, isOneHouseSpecial);
     } else if (h.kind === 'commercial_officetel') {
-      basePropertyTax = roundWon(taxBase * 0.0025);
+      wholeBasePropertyTax = roundWon(wholeTaxBase * 0.0025);
     } else if (h.kind === 'land_separate') {
-      basePropertyTax = calcSeparateLandPropertyBaseTax(taxBase);
+      wholeBasePropertyTax = calcSeparateLandPropertyBaseTax(wholeTaxBase);
     } else if (h.kind === 'farmland') {
-      basePropertyTax = roundWon(taxBase * 0.0007); // 분리과세 농지 0.07%
+      wholeBasePropertyTax = roundWon(wholeTaxBase * 0.0007); // 분리과세 농지 0.07%
     } else {
-      basePropertyTax = calcGeneralLandPropertyBaseTax(taxBase);
+      wholeBasePropertyTax = calcGeneralLandPropertyBaseTax(wholeTaxBase);
     }
 
-    const urbanAreaTax = includeUrban && h.kind !== 'farmland' ? roundWon(taxBase * 0.0014) : 0;
+    const wholeUrbanAreaTax =
+      includeUrban && h.kind !== 'farmland' ? roundWon(wholeTaxBase * 0.0014) : 0;
+
+    // 지방세법상 재산세는 물건 전체 과표로 산출한 뒤 공유지분 비율대로 각 공유자에게 안분 부과
+    const taxBase = roundWon(wholeTaxBase * shareRatio);
+    const basePropertyTax = roundWon(wholeBasePropertyTax * shareRatio);
+    const urbanAreaTax = roundWon(wholeUrbanAreaTax * shareRatio);
     const localEducationTax = roundWon(basePropertyTax * 0.2);
     const totalPropertyTax = basePropertyTax + urbanAreaTax + localEducationTax;
 
@@ -452,6 +483,8 @@ export function calculatePropertyTaxPortfolio(
       title: h.title,
       kind: h.kind,
       officialPrice: h.officialPrice,
+      ownershipSharePct: sharePct,
+      myOfficialPriceShare,
       isEstimatedOfficialPrice: h.isEstimatedOfficialPrice,
       fairMarketRatio,
       taxBase,
@@ -467,7 +500,7 @@ export function calculatePropertyTaxPortfolio(
   });
 
   return {
-    totalOfficialPrice: rows.reduce((s, r) => s + r.officialPrice, 0),
+    totalOfficialPrice: rows.reduce((s, r) => s + r.myOfficialPriceShare, 0),
     housingCount: housingHoldings.length,
     isOneHouseSpecialApplied: oneHouseEligible,
     rows,
@@ -530,8 +563,12 @@ export function calculateComprehensiveTaxPortfolio(
   const extraCount = Math.max(0, Math.floor(options.extraOwnedHousingCount || 0));
   const extraPrice = Math.max(0, Math.round(options.extraHousingOfficialPrice || 0));
   const taxableHousingCount = taxableHousing.length + extraCount;
+  // 종부세는 인별 합산 과세: 공동명의 시 내 지분율에 해당하는 공시가격만 합산
   const totalHousingOfficialPrice =
-    taxableHousing.reduce((s, h) => s + h.officialPrice, 0) + extraPrice;
+    taxableHousing.reduce(
+      (s, h) => s + roundWon(h.officialPrice * (clampSharePct(h.ownershipSharePct) / 100)),
+      0
+    ) + extraPrice;
 
   const isOneHouse =
     !options.isCorporate && options.isSingleHouseholdOneHouse && taxableHousingCount === 1;
@@ -563,7 +600,7 @@ export function calculateComprehensiveTaxPortfolio(
     housingGrossTax = calcZongbuHousing2OrLess(housingTaxBase);
     rateRegimeLabel = isOneHouse
       ? '개인 1세대 1주택 (12억 공제 · 0.5%~2.7% + 연령·보유 공제)'
-      : '개인 2주택 이하 일반세율 (9억 공제 · 0.5%~2.7%)';
+      : '개인 2주택 이하 일반세율 (인별 9억 공제 · 0.5%~2.7%)';
   }
 
   // 공제할 재산세액 (중복분 재산세액 표준 근사 산식: 종부세 과표 × 재산세 공정비율 × 주택 표준세율 0.4% 비례)
@@ -597,10 +634,10 @@ export function calculateComprehensiveTaxPortfolio(
   const housingSpecialTaxCredit = roundWon(afterPropCredit * housingCombinedCreditRate);
   const housingNetZongbuTax = Math.max(0, afterPropCredit - housingSpecialTaxCredit);
 
-  // Land Zongbu (종합합산 5억 공제 / 별도합산 80억 공제, 공정시장가액비율 100%)
+  // Land Zongbu (종합합산 5억 공제 / 별도합산 80억 공제, 공정시장가액비율 100%, 내 지분 합산)
   const generalLandOfficialPrice = holdings
     .filter((h) => h.kind === 'land_general' && !h.zongbuExcluded)
-    .reduce((s, h) => s + h.officialPrice, 0);
+    .reduce((s, h) => s + roundWon(h.officialPrice * (clampSharePct(h.ownershipSharePct) / 100)), 0);
   const generalLandTaxBase = Math.max(0, generalLandOfficialPrice - 500_000_000);
   const generalLandGross = generalLandTaxBase > 0 ? calcZongbuGeneralLand(generalLandTaxBase) : 0;
   const generalLandPropCredit = generalLandTaxBase > 0 ? roundWon(generalLandTaxBase * 0.7 * 0.005) : 0;
@@ -608,7 +645,7 @@ export function calculateComprehensiveTaxPortfolio(
 
   const separateLandOfficialPrice = holdings
     .filter((h) => h.kind === 'land_separate' && !h.zongbuExcluded)
-    .reduce((s, h) => s + h.officialPrice, 0);
+    .reduce((s, h) => s + roundWon(h.officialPrice * (clampSharePct(h.ownershipSharePct) / 100)), 0);
   const separateLandTaxBase = Math.max(0, separateLandOfficialPrice - 8_000_000_000);
   const separateLandGross = separateLandTaxBase > 0 ? calcZongbuSeparateLand(separateLandTaxBase) : 0;
   const separateLandPropCredit = separateLandTaxBase > 0 ? roundWon(separateLandTaxBase * 0.7 * 0.004) : 0;

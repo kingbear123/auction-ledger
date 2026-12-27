@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  BookOpen,
   BookOpenCheck,
   Building2,
   Camera,
@@ -17,12 +18,14 @@ interface LandingViewProps {
   onSignIn: () => void;
   onStartDemo: () => void;
   onOpenLegal: (tab: LegalTab) => void;
+  onOpenGuide?: () => void;
 }
 
 export const LandingView: React.FC<LandingViewProps> = ({
   onSignIn,
   onStartDemo,
   onOpenLegal,
+  onOpenGuide,
 }) => {
   return (
     <div className="landing-shell">
@@ -44,6 +47,16 @@ export const LandingView: React.FC<LandingViewProps> = ({
           </div>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          {onOpenGuide && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={onOpenGuide}
+            >
+              <BookOpen size={14} />
+              사용 설명서
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-ghost btn-sm"
@@ -193,6 +206,11 @@ export const LandingView: React.FC<LandingViewProps> = ({
           © {new Date().getFullYear()} 부동산 장부. All rights reserved.
         </div>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12.5 }}>
+          {onOpenGuide && (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenGuide}>
+              사용 설명서
+            </button>
+          )}
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenLegal('privacy')}>
             개인정보처리방침
           </button>

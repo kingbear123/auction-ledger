@@ -8,6 +8,7 @@ import {
   CalendarPlus,
   Check,
   CheckCircle2,
+  ExternalLink,
   Home,
   Info,
   Landmark,
@@ -31,11 +32,18 @@ interface PropertyTaxViewProps {
   profile: UserProfile | null;
   onUpdateCaseTaxMeta?: (
     caseId: string,
-    patch: { officialPrice?: number; isRegulatedArea?: boolean; zongbuExcluded?: boolean }
+    patch: {
+      officialPrice?: number;
+      isRegulatedArea?: boolean;
+      zongbuExcluded?: boolean;
+      ownershipSharePct?: number;
+    }
   ) => Promise<void>;
 }
 
 type SubTab = 'alerts' | 'acquisition' | 'property' | 'zongbu';
+
+const REALTY_PRICE_URL = 'https://www.realtyprice.kr/';
 
 function parseWonInput(raw: string): number {
   const digits = raw.replace(/[^\d]/g, '');
@@ -51,9 +59,10 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
   const isCorporate =
     profile?.businessType === 'corporate' || profile?.businessType === 'corporate_exempt';
 
-  // Local inline overrides for 공시가격 / 합산배제 so users see instant live recalculation before/while saving
+  // Local inline overrides for 공시가격 / 합산배제 / 공동명의 지분율
   const [officialPriceDrafts, setOfficialPriceDrafts] = useState<Record<string, number>>({});
   const [zongbuExcludedDrafts, setZongbuExcludedDrafts] = useState<Record<string, boolean>>({});
+  const [sharePctDrafts, setSharePctDrafts] = useState<Record<string, number>>({});
   const [savingCaseId, setSavingCaseId] = useState<string | null>(null);
   const [savedCaseId, setSavedCaseId] = useState<string | null>(null);
 
@@ -70,15 +79,17 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
       baseHoldings.map((h) => {
         const draftPrice = officialPriceDrafts[h.caseId];
         const draftExcl = zongbuExcludedDrafts[h.caseId];
+        const draftShare = sharePctDrafts[h.caseId];
         return {
           ...h,
           officialPrice: typeof draftPrice === 'number' ? draftPrice : h.officialPrice,
           isEstimatedOfficialPrice:
             typeof draftPrice === 'number' ? false : h.isEstimatedOfficialPrice,
           zongbuExcluded: typeof draftExcl === 'boolean' ? draftExcl : h.zongbuExcluded,
+          ownershipSharePct: typeof draftShare === 'number' ? draftShare : h.ownershipSharePct,
         };
       }),
-    [baseHoldings, officialPriceDrafts, zongbuExcludedDrafts]
+    [baseHoldings, officialPriceDrafts, zongbuExcludedDrafts, sharePctDrafts]
   );
 
   const heldHousingCount = useMemo(
@@ -101,6 +112,7 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
   const [acqKind, setAcqKind] = useState<RealEstateTaxKind>('housing');
   const [acqPrice, setAcqPrice] = useState<number>(450_000_000);
   const [acqAreaSqm, setAcqAreaSqm] = useState<number>(84);
+  const [acqSharePct, setAcqSharePct] = useState<number>(100);
   const [acqExtraOwnedBefore, setAcqExtraOwnedBefore] = useState<number>(0);
   const [acqUseHeldCount, setAcqUseHeldCount] = useState<boolean>(true);
   const [acqRegulated, setAcqRegulated] = useState<boolean>(false);
@@ -121,6 +133,7 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
         isRegulatedArea: acqRegulated,
         isLowPriceUnder100M: acqLowPriceUnder100M,
         firstTimeReliefLimit: acqFirstTimeRelief,
+        ownershipSharePct: acqSharePct,
         acquisitionDate: acqDate,
       }),
     [
@@ -132,6 +145,7 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
       acqRegulated,
       acqLowPriceUnder100M,
       acqFirstTimeRelief,
+      acqSharePct,
       acqDate,
     ]
   );
@@ -197,6 +211,7 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
       await onUpdateCaseTaxMeta(caseId, {
         officialPrice: h.officialPrice,
         zongbuExcluded: h.zongbuExcluded,
+        ownershipSharePct: h.ownershipSharePct,
       });
       setSavedCaseId(caseId);
       setTimeout(() => setSavedCaseId((prev) => (prev === caseId ? null : prev)), 2000);
@@ -249,6 +264,7 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
     setAcqKind(h.kind);
     setAcqPrice(h.acquisitionPrice || h.officialPrice);
     setAcqAreaSqm(h.exclusiveAreaSqm || 84);
+    setAcqSharePct(h.ownershipSharePct || 100);
     setAcqRegulated(h.isRegulatedArea);
     setAcqLowPriceUnder100M(h.officialPrice > 0 && h.officialPrice <= 100_000_000);
     if (h.acquisitionDate) setAcqDate(h.acquisitionDate);
@@ -267,10 +283,19 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
             <p className="card-subtitle">
               현재 사업자(<strong>{profile?.businessName || '미설정'}</strong> ·{' '}
               {isCorporate ? '법인사업자' : '개인/개인사업자'})의 보유(미매도) 부동산{' '}
-              <strong>{holdings.length}건</strong>을 자동 연동해 2026년 지방세법·종부세법 기준으로 계산합니다.
+              <strong>{holdings.length}건</strong>을 자동 연동해 2026년 지방세법·종부세법(공동명의 지분율 포함)으로 계산합니다.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <a
+              href={REALTY_PRICE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-secondary btn-sm"
+            >
+              <ExternalLink size={14} />
+              국토부 공시가격 조회
+            </a>
             <button
               type="button"
               className="btn btn-primary btn-sm"
@@ -286,7 +311,7 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
               onClick={() => void handleEnableBrowserNotifications()}
             >
               {notifStatus === 'granted' ? <BellRing size={15} /> : <Bell size={15} />}
-              {notifStatus === 'granted' ? '브라우저 알림 켜짐 (테스트)' : '브라우저 알림 켜기'}
+              {notifStatus === 'granted' ? '브라우저 알림 켜짐' : '브라우저 알림 켜기'}
             </button>
           </div>
         </div>
@@ -589,6 +614,37 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
                 </div>
               </div>
 
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                  <label className="field-label" htmlFor="acq-share" style={{ marginBottom: 0 }}>
+                    공동명의 내 지분율 (%)
+                  </label>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    {[100, 50, 30].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        className={`chip-btn ${acqSharePct === pct ? 'selected' : ''}`}
+                        style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                        onClick={() => setAcqSharePct(pct)}
+                      >
+                        {pct === 100 ? '단독 100%' : `${pct}%`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  id="acq-share"
+                  type="number"
+                  min={1}
+                  max={100}
+                  className="input tabular"
+                  value={acqSharePct}
+                  onChange={(e) => setAcqSharePct(Math.min(100, Math.max(1, Number(e.target.value) || 100)))}
+                />
+                <span className="field-hint">부부 공동명의(50:50) 등 내 지분 부담 취득세만 안분 계산합니다.</span>
+              </div>
+
               {acqKind === 'housing' && (
                 <div
                   style={{
@@ -800,6 +856,15 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
               />
               <span>재산세 도시지역분(0.14%) 포함</span>
             </label>
+            <a
+              href={REALTY_PRICE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12.5, fontWeight: 700 }}
+            >
+              <ExternalLink size={13} />
+              국토부 부동산공시가격알리미에서 공시가격 확인
+            </a>
           </div>
 
           {holdings.length === 0 ? (
@@ -813,8 +878,9 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
                 <thead>
                   <tr>
                     <th>보유 물건</th>
-                    <th>공시가격 (시가표준액, 원)</th>
-                    <th style={{ textAlign: 'right' }}>과세표준</th>
+                    <th>공시가격 (원)</th>
+                    <th>내 지분율 (%)</th>
+                    <th style={{ textAlign: 'right' }}>과세표준(지분)</th>
                     <th style={{ textAlign: 'right' }}>재산세 본세</th>
                     <th style={{ textAlign: 'right' }}>도시·교육세</th>
                     <th style={{ textAlign: 'right' }}>7월 납부액</th>
@@ -839,7 +905,7 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
                             type="text"
                             inputMode="numeric"
                             className="input tabular"
-                            style={{ width: 138, height: 32, fontSize: 13, padding: '0 8px' }}
+                            style={{ width: 132, height: 32, fontSize: 13, padding: '0 8px' }}
                             value={row.officialPrice.toLocaleString('ko-KR')}
                             aria-label={`${row.title} 공시가격`}
                             onChange={(e) =>
@@ -856,7 +922,7 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
                               style={{ height: 32, padding: '0 8px' }}
                               disabled={savingCaseId === row.caseId}
                               onClick={() => void handleSaveHoldingMeta(row.caseId)}
-                              title="공시가격 저장"
+                              title="공시가격·지분율 저장"
                             >
                               {savedCaseId === row.caseId ? <Check size={13} /> : <Save size={13} />}
                             </button>
@@ -864,7 +930,44 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
                         </div>
                         {row.isEstimatedOfficialPrice && (
                           <div style={{ fontSize: 11, color: '#B45309', marginTop: 2 }}>
-                            ※ 취득가의 70% 자동 추정 (실제 공시가격 입력 권장)
+                            ※ 취득가 70% 추정 (실제 공시가격 입력 권장)
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <input
+                            type="number"
+                            min={1}
+                            max={100}
+                            className="input tabular"
+                            style={{ width: 62, height: 32, fontSize: 13, padding: '0 6px' }}
+                            value={row.ownershipSharePct}
+                            aria-label={`${row.title} 지분율`}
+                            onChange={(e) =>
+                              setSharePctDrafts((prev) => ({
+                                ...prev,
+                                [row.caseId]: Math.min(100, Math.max(1, Number(e.target.value) || 100)),
+                              }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ height: 28, padding: '0 6px', fontSize: 11 }}
+                            onClick={() =>
+                              setSharePctDrafts((prev) => ({
+                                ...prev,
+                                [row.caseId]: row.ownershipSharePct === 50 ? 100 : 50,
+                              }))
+                            }
+                          >
+                            {row.ownershipSharePct === 50 ? '100%' : '50:50'}
+                          </button>
+                        </div>
+                        {row.ownershipSharePct < 100 && (
+                          <div style={{ fontSize: 11, color: '#7C3AED', marginTop: 2 }}>
+                            내 지분 {formatKRW(row.myOfficialPriceShare)}
                           </div>
                         )}
                       </td>
@@ -886,7 +989,7 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
                   ))}
                   <tr style={{ background: '#F8FAFC', fontWeight: 800 }}>
                     <td>합 계 ({propertyTaxSummary.rows.length}건)</td>
-                    <td className="tabular">{formatKRW(propertyTaxSummary.totalOfficialPrice)}</td>
+                    <td colSpan={2} className="tabular">내 지분 공시가 합계 {formatKRW(propertyTaxSummary.totalOfficialPrice)}</td>
                     <td />
                     <td className="tabular" style={{ textAlign: 'right' }}>{formatKRW(propertyTaxSummary.totalBasePropertyTax)}</td>
                     <td className="tabular" style={{ textAlign: 'right' }}>
@@ -1075,7 +1178,8 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
                             }
                           />
                           <span>
-                            <strong>{h.title}</strong> ({formatKRW(h.officialPrice)})
+                            <strong>{h.title}</strong> (지분 {h.ownershipSharePct}% · 내 공시가{' '}
+                            {formatKRW(Math.round(h.officialPrice * (h.ownershipSharePct / 100)))})
                             {h.zongbuExcluded && (
                               <span className="tag tag-green" style={{ marginLeft: 6 }}>합산배제</span>
                             )}

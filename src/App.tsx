@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   BellRing,
+  BookOpen,
   Building2,
   CalendarClock,
   Camera,
@@ -114,6 +115,7 @@ import {
 } from './lib/realEstateTaxEngine';
 import type { SmartCaptureSavePayload } from './components/SmartCaptureModal';
 import type { LegalTab } from './components/LegalModal';
+import type { ParsedStatementRow } from './lib/bankCardStatementImporter';
 
 const CaseModal = lazy(() => import('./components/CaseModal').then((m) => ({ default: m.CaseModal })));
 const CaseDetailView = lazy(() =>
@@ -121,6 +123,9 @@ const CaseDetailView = lazy(() =>
 );
 const SmartCaptureModal = lazy(() =>
   import('./components/SmartCaptureModal').then((m) => ({ default: m.SmartCaptureModal }))
+);
+const StatementImportModal = lazy(() =>
+  import('./components/StatementImportModal').then((m) => ({ default: m.StatementImportModal }))
 );
 const LedgerView = lazy(() => import('./components/LedgerView').then((m) => ({ default: m.LedgerView })));
 const PropertyTaxView = lazy(() =>
@@ -134,10 +139,21 @@ const SettingsView = lazy(() =>
 );
 const InboxView = lazy(() => import('./components/InboxView').then((m) => ({ default: m.InboxView })));
 const LegalModal = lazy(() => import('./components/LegalModal').then((m) => ({ default: m.LegalModal })));
+const UserGuidePage = lazy(() =>
+  import('./components/UserGuidePage').then((m) => ({ default: m.UserGuidePage }))
+);
 
-type NavTab = 'inbox' | 'cases' | 'ledger' | 'property_tax' | 'export' | 'settings';
+type NavTab = 'inbox' | 'cases' | 'ledger' | 'property_tax' | 'export' | 'settings' | 'guide';
 
 const LAST_BIZ_KEY_PREFIX = 'auction_ledger_last_biz_';
+
+function isGuidePathname(): boolean {
+  try {
+    return window.location.pathname === '/guide' || window.location.pathname === '/guide/';
+  } catch {
+    return false;
+  }
+}
 
 function stripDemoParamFromUrl(): void {
   try {
@@ -157,6 +173,7 @@ export function App() {
   const [driveConnected, setDriveConnected] = useState(false);
   const [authNotice, setAuthNotice] = useState<{ message: string; showExternalLink?: boolean } | null>(null);
 
+  const [publicGuideOpen, setPublicGuideOpen] = useState<boolean>(() => isGuidePathname());
   const [demoMode, setDemoMode] = useState(false);
   const [demoBlobs, setDemoBlobs] = useState<Record<string, DocumentBlob>>({});
   const [seedingDemo, setSeedingDemo] = useState(false);
@@ -182,6 +199,7 @@ export function App() {
   const [caseModalOpen, setCaseModalOpen] = useState(false);
   const [editingCase, setEditingCase] = useState<AuctionCase | null>(null);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [statementImportOpen, setStatementImportOpen] = useState(false);
   const [captureDefaultCaseId, setCaptureDefaultCaseId] = useState<string | undefined>(undefined);
   const [captureInitialFlow, setCaptureInitialFlow] = useState<TransactionFlow>('expense');
   const [editingLedgerEntry, setEditingLedgerEntry] = useState<LedgerEntry | null>(null);
@@ -229,6 +247,7 @@ export function App() {
     setCaseModalOpen(false);
     setEditingCase(null);
     setCaptureOpen(false);
+    setStatementImportOpen(false);
     setCaptureInboxItem(null);
     setEditingLedgerEntry(null);
     setPreviewDoc(null);
@@ -309,9 +328,12 @@ export function App() {
             tabParam === 'ledger' ||
             tabParam === 'property_tax' ||
             tabParam === 'export' ||
-            tabParam === 'settings'
+            tabParam === 'settings' ||
+            tabParam === 'guide'
           ) {
             setActiveTab(tabParam);
+          } else if (isGuidePathname()) {
+            setActiveTab('guide');
           } else {
             setActiveTab('cases');
           }
@@ -335,8 +357,17 @@ export function App() {
       setBusinessesLoaded(false);
       setDriveConnected(hasValidAccessToken());
       const tabParam = new URLSearchParams(window.location.search).get('tab');
-      if (tabParam === 'inbox' || tabParam === 'ledger' || tabParam === 'export' || tabParam === 'settings') {
+      if (
+        tabParam === 'inbox' ||
+        tabParam === 'ledger' ||
+        tabParam === 'property_tax' ||
+        tabParam === 'export' ||
+        tabParam === 'settings' ||
+        tabParam === 'guide'
+      ) {
         setActiveTab(tabParam);
+      } else if (isGuidePathname()) {
+        setActiveTab('guide');
       }
 
       let restoredOnce = false;
@@ -1767,7 +1798,12 @@ export function App() {
   const handleUpdateCaseTaxMeta = useCallback(
     async (
       caseId: string,
-      patch: { officialPrice?: number; isRegulatedArea?: boolean; zongbuExcluded?: boolean }
+      patch: {
+        officialPrice?: number;
+        isRegulatedArea?: boolean;
+        zongbuExcluded?: boolean;
+        ownershipSharePct?: number;
+      }
     ) => {
       const target = allCases.find((c) => c.id === caseId);
       if (!target) return;
@@ -1786,6 +1822,104 @@ export function App() {
       setBanner({ type: 'success', text: `[${target.title}] 공시가격·보유세 설정이 저장되었습니다.` });
     },
     [allCases, demoMode]
+  );
+
+  const handleBatchImportStatements = useCallback(
+    async (selectedRows: ParsedStatementRow[]) => {
+      if (!activeBusiness) {
+        throw new Error('먼저 로그인할 사업자를 선택해 주세요.');
+      }
+      if (selectedRows.length === 0) return;
+
+      const workingEntries = [...entries];
+      const nowIso = new Date().toISOString();
+
+      if (demoMode) {
+        const createdEntries: LedgerEntry[] = [];
+        for (const r of selectedRows) {
+          const evCode = generateNextEvidenceCode(workingEntries, r.transactionDate);
+          const entry: LedgerEntry = {
+            id: `demo-stmt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            ownerId: 'demo-user',
+            businessId: activeBusiness.id,
+            caseId: r.caseId || cases[0]?.id || '',
+            evidenceCode: evCode,
+            transactionDate: r.transactionDate,
+            ledgerSection: r.ledgerSection,
+            auctionCategory: r.auctionCategory,
+            description: r.description,
+            counterpartyName: r.counterpartyName,
+            counterpartyBizNo: r.counterpartyBizNo,
+            supplyAmount: r.supplyAmount,
+            vatAmount: r.vatAmount,
+            totalAmount: r.totalAmount,
+            paymentMethod: r.paymentMethod,
+            evidenceType: r.evidenceType,
+            isVatDeductible: r.isVatDeductible,
+            expenditureNature: r.expenditureNature,
+            warningFlags: r.warningFlags,
+            isVerified: false,
+            memo: r.memo,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          workingEntries.push(entry);
+          createdEntries.push(entry);
+        }
+        setAllEntries((prev) => [...createdEntries.reverse(), ...prev]);
+        setBanner({
+          type: 'success',
+          text: `거래내역 ${createdEntries.length}건이 [${activeBusiness.businessName}] 장부에 일괄 자동 기장되었습니다 (체험 모드).`,
+        });
+        return;
+      }
+
+      const current = auth.currentUser;
+      if (!current) {
+        throw new Error('Google 로그인 후 장부에 저장할 수 있습니다.');
+      }
+
+      let savedCount = 0;
+      for (const r of selectedRows) {
+        const evCode = generateNextEvidenceCode(workingEntries, r.transactionDate);
+        const payload = {
+          businessId: activeBusiness.id,
+          caseId: r.caseId || cases[0]?.id || '',
+          evidenceCode: evCode,
+          transactionDate: r.transactionDate,
+          ledgerSection: r.ledgerSection,
+          auctionCategory: r.auctionCategory,
+          description: r.description,
+          counterpartyName: r.counterpartyName,
+          counterpartyBizNo: r.counterpartyBizNo,
+          supplyAmount: r.supplyAmount,
+          vatAmount: r.vatAmount,
+          totalAmount: r.totalAmount,
+          paymentMethod: r.paymentMethod,
+          evidenceType: r.evidenceType,
+          isVatDeductible: r.isVatDeductible,
+          expenditureNature: r.expenditureNature,
+          warningFlags: r.warningFlags,
+          isVerified: false,
+          memo: r.memo,
+        };
+        await createLedgerEntry(current.uid, payload);
+        workingEntries.push({
+          id: `tmp-${evCode}`,
+          ownerId: current.uid,
+          ...payload,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+        savedCount++;
+      }
+
+      setBanner({
+        type: 'success',
+        text: `은행·카드 거래내역 ${savedCount}건이 [${activeBusiness.businessName}] 장부에 일괄 자동 기장되었습니다!`,
+      });
+    },
+    [activeBusiness, cases, demoMode, entries]
   );
 
   // O(N) pre-computed stats per case
@@ -1872,12 +2006,48 @@ export function App() {
   }
 
   if (!user && !demoMode) {
+    if (publicGuideOpen) {
+      return (
+        <Suspense fallback={fallbackLoader}>
+          <UserGuidePage
+            standalone
+            onBackToApp={() => {
+              try {
+                window.history.replaceState({}, '', '/');
+              } catch {
+                // Ignore history restrictions
+              }
+              setPublicGuideOpen(false);
+            }}
+            onStartDemo={() => {
+              try {
+                window.history.replaceState({}, '', '/?demo=1');
+              } catch {
+                // Ignore history restrictions
+              }
+              setPublicGuideOpen(false);
+              startDemoMode();
+            }}
+          />
+        </Suspense>
+      );
+    }
+
     return (
       <>
         <LandingView
           onSignIn={() => handleSignInClick(false)}
           onStartDemo={startDemoMode}
           onOpenLegal={(tab) => setLegalModal({ open: true, tab })}
+          onOpenGuide={() => {
+            try {
+              window.history.pushState({}, '', '/guide');
+            } catch {
+              // Ignore history restrictions
+            }
+            setPublicGuideOpen(true);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
         />
         <Suspense fallback={null}>
           {legalModal.open && (
@@ -1990,7 +2160,9 @@ export function App() {
             ? '보유세 · 취득세 계산 & 알림'
             : activeTab === 'export'
               ? '직접 세무신고'
-              : '사업자 · 설정';
+              : activeTab === 'guide'
+                ? '상세 사용 설명서'
+                : '사업자 · 설정';
 
   return (
     <div className="app-shell">
@@ -2116,6 +2288,14 @@ export function App() {
           >
             <Settings size={18} />
             <span>사업자 · 설정</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'guide' ? 'active' : ''}`}
+            onClick={() => setActiveTab('guide')}
+          >
+            <BookOpen size={18} />
+            <span>사용 설명서</span>
           </button>
         </nav>
 
@@ -2681,6 +2861,7 @@ export function App() {
                 documents={documents}
                 profile={activeTaxProfile}
                 onOpenCapture={(flow) => openCaptureModal(undefined, flow)}
+                onOpenStatementImport={() => setStatementImportOpen(true)}
                 onEditEntry={openEditLedgerEntry}
                 onToggleVerified={handleToggleVerified}
                 onDeleteEntry={handleDeleteEntry}
@@ -2737,6 +2918,17 @@ export function App() {
                 onOpenLegal={(tab) => setLegalModal({ open: true, tab })}
                 onSignOut={() => (demoMode ? exitDemoMode() : signOutUser())}
                 onDeleteAllData={handleDeleteAllUserData}
+              />
+            )}
+
+            {/* Tab 5: Detailed User Guide */}
+            {activeTab === 'guide' && (
+              <UserGuidePage
+                onJumpTab={(tab) => {
+                  setActiveTab(tab);
+                  if (tab === 'cases') setSelectedCaseId(null);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
               />
             )}
           </Suspense>
@@ -2820,6 +3012,17 @@ export function App() {
               setEditingLedgerEntry(null);
             }}
             onSave={handleSaveCapture}
+          />
+        )}
+
+        {statementImportOpen && (
+          <StatementImportModal
+            open={statementImportOpen}
+            cases={cases}
+            existingEntries={entries}
+            profile={activeTaxProfile}
+            onClose={() => setStatementImportOpen(false)}
+            onConfirmImport={handleBatchImportStatements}
           />
         )}
 
