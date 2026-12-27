@@ -185,7 +185,7 @@ export function buildDiagnosticReport(params: {
   const viewport =
     typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : 'unknown';
   const lines = [
-    '[낙찰장부 오류 진단 리포트 (개인정보·금액 제외)]',
+    '[부동산 장부 오류 진단 리포트 (개인정보·금액 제외)]',
     `- 작성시각: ${new Date().toISOString()}`,
     `- 실행모드: ${params.demoMode ? '체험(데모) 모드' : '실사용(로그인) 모드'}`,
     `- 현재화면: ${params.activeTab}`,

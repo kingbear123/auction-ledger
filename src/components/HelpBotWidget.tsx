@@ -61,6 +61,7 @@ const TAB_LABELS: Record<HelpNavTarget, string> = {
   cases: '물건선택',
   inbox: '빠른전송',
   ledger: '세무장부',
+  property_tax: '보유세·취득세',
   export: '직접신고·원본PDF',
   settings: '사업자 설정',
 };
@@ -88,7 +89,7 @@ export const HelpBotWidget: React.FC<HelpBotWidgetProps> = ({
       role: 'bot',
       answer: {
         id: 'welcome',
-        title: '안녕하세요! 낙찰장부 도움봇입니다',
+        title: '안녕하세요! 부동산 장부 도움봇입니다',
         body: '앱 사용 중 오류가 나거나 세무·장부 기장이 헷갈릴 때 바로 물어보세요. 현재 보고 계신 화면과 장부 상태를 실시간으로 진단해 드립니다.',
         bullets: [
           '오류 119: 에러 발생 시 원인 분석·원클릭 캐시 복구·오류 리포트 복사',
@@ -218,7 +219,7 @@ export const HelpBotWidget: React.FC<HelpBotWidgetProps> = ({
       <button
         type="button"
         className={`helpbot-fab ${errors.length > 0 ? 'has-error' : ''}`}
-        aria-label={open ? '도움봇 닫기' : '낙찰장부 도움봇 열기'}
+        aria-label={open ? '도움봇 닫기' : '부동산 장부 도움봇 열기'}
         aria-expanded={open}
         onClick={() => {
           if (!open && errors.length > 0) {
@@ -248,7 +249,7 @@ export const HelpBotWidget: React.FC<HelpBotWidgetProps> = ({
           className="helpbot-drawer"
           role="dialog"
           aria-modal="false"
-          aria-label="낙찰장부 도움봇"
+          aria-label="부동산 장부 도움봇"
         >
           {/* Drawer Header */}
           <header className="helpbot-header">
@@ -257,7 +258,7 @@ export const HelpBotWidget: React.FC<HelpBotWidgetProps> = ({
                 <Bot size={18} />
               </div>
               <div style={{ minWidth: 0 }}>
-                <div className="helpbot-title">낙찰장부 도움봇</div>
+                <div className="helpbot-title">부동산 장부 도움봇</div>
                 <div className="helpbot-subtitle">
                   현재 화면: <strong>{TAB_LABELS[activeTab]}</strong> · 실시간 오류·세무 진단
                 </div>

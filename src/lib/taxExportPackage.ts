@@ -50,7 +50,7 @@ export async function generateSimplifiedLedgerExcel(params: {
   });
 
   const wb = new ExcelJSModule.Workbook();
-  wb.creator = '낙찰장부';
+  wb.creator = '부동산장부';
   wb.created = new Date();
 
   const headerFill: ExcelJS.Fill = {
@@ -113,8 +113,8 @@ export async function generateSimplifiedLedgerExcel(params: {
   s1.mergeCells('A1:D1');
   const titleCell = s1.getCell('A1');
   titleCell.value = isDoubleEntry
-    ? '낙찰장부 — 복식부기 국세청 표준 세무신고 요약표'
-    : '낙찰장부 — 간편장부 세무신고 요약표';
+    ? '부동산장부 — 복식부기 국세청 표준 세무신고 요약표'
+    : '부동산장부 — 간편장부 세무신고 요약표';
   titleCell.font = { bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
   titleCell.fill = headerFill;
   titleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
@@ -1286,7 +1286,7 @@ export async function generateSimplifiedLedgerExcel(params: {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
   const regimePrefix = isDoubleEntry ? '복식부기장부' : '간편장부';
-  const filename = `낙찰장부_${regimePrefix}_${periodStart}_${periodEnd}.xlsx`;
+  const filename = `부동산장부_${regimePrefix}_${periodStart}_${periodEnd}.xlsx`;
   return {
     blob,
     filename,
@@ -1342,7 +1342,7 @@ function drawCoverAndTocCanvas(params: {
     ctx.fillStyle = '#FFFFFF';
     ctx.font = 'bold 40px "Noto Sans KR", sans-serif';
     ctx.fillText(
-      isDoubleEntry ? '낙찰장부 — 복식부기 세무증빙 합본' : '낙찰장부 — 간편장부 세무증빙 합본',
+      isDoubleEntry ? '부동산장부 — 복식부기 세무증빙 합본' : '부동산장부 — 간편장부 세무증빙 합본',
       100,
       y + 66
     );
@@ -1624,7 +1624,7 @@ export async function generateEvidencePdf(params: {
 
   const pdfBytes = await pdfDoc.save();
   const blob = new Blob([pdfBytes.slice().buffer], { type: 'application/pdf' });
-  const filename = `낙찰장부_증빙합본_${periodStart}_${periodEnd}.pdf`;
+  const filename = `부동산장부_증빙합본_${periodStart}_${periodEnd}.pdf`;
   return { blob, filename };
 }
 
@@ -1691,7 +1691,7 @@ export async function generateFullTaxPackage(params: {
   }
 
   const zipBlob = await zip.generateAsync({ type: 'blob' });
-  const zipFilename = `낙찰장부_세무신고패키지_${params.periodStart}_${params.periodEnd}.zip`;
+  const zipFilename = `부동산장부_세무신고패키지_${params.periodStart}_${params.periodEnd}.zip`;
 
   return {
     excelBlob: excel.blob,

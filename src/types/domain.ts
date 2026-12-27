@@ -108,6 +108,12 @@ export interface CaseMetadata {
   propertySubtype?: 'apartment' | 'villa' | 'officetel' | 'commercial' | 'land' | 'other';
   exclusiveAreaSqm?: number;
   acquisitionPurpose?: 'trading' | 'rental' | 'self_use';
+  /** 공시가격(시가표준액) — 재산세·종부세 계산 기준 (미입력 시 취득가/감정가 70% 추정) */
+  officialPrice?: number;
+  /** 조정대상지역 여부 — 다주택 취득세 중과 판정 기준 */
+  isRegulatedArea?: boolean;
+  /** 종부세 합산배제 여부 (등록 임대주택·주택신축판매업 재고 등) */
+  zongbuExcluded?: boolean;
   // Vehicle
   plateNumber?: string;
   modelYear?: string;

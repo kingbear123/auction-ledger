@@ -78,7 +78,7 @@ export class ErrorBoundary extends React.Component<
             style={{ maxWidth: 480, width: '100%', textAlign: 'left', padding: 28 }}
           >
             <div style={{ fontSize: 12, fontWeight: 700, color: '#A21CAF', marginBottom: 6 }}>
-              낙찰장부 도움봇 · 긴급 복구 모드
+              부동산 장부 도움봇 · 긴급 복구 모드
             </div>
             <h2 style={{ margin: '0 0 8px', fontSize: 20 }}>{diag.title}</h2>
             <p style={{ margin: '0 0 12px', fontSize: 14, color: '#525252', lineHeight: 1.6 }}>

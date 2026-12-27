@@ -224,7 +224,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <p className="card-subtitle">
               이 사업자의 모든 물건 증빙과 세무사 전달 패키지는 전용 폴더{' '}
               <code>
-                /낙찰장부_아카이브/{activeBusiness ? formatBusinessFolderName(activeBusiness) : '사업자명'}
+                /부동산장부_아카이브/{activeBusiness ? formatBusinessFolderName(activeBusiness) : '사업자명'}
               </code>{' '}
               아래에 자동 분리 저장됩니다.
             </p>

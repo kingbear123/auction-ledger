@@ -5,6 +5,7 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  BellRing,
   Building2,
   CalendarClock,
   Camera,
@@ -14,6 +15,7 @@ import {
   FileSpreadsheet,
   FolderKanban,
   Inbox,
+  Landmark,
   LogOut,
   Package,
   Play,
@@ -104,6 +106,12 @@ import { HelpBotWidget } from './components/HelpBotWidget';
 import { LandingView } from './components/LandingView';
 import { MonthlyCashflowChart } from './components/MonthlyCashflowChart';
 import { recordAppError } from './lib/errorTracker';
+import {
+  buildHeldRealEstatePortfolio,
+  buildRealEstateTaxAlerts,
+  calculateComprehensiveTaxPortfolio,
+  calculatePropertyTaxPortfolio,
+} from './lib/realEstateTaxEngine';
 import type { SmartCaptureSavePayload } from './components/SmartCaptureModal';
 import type { LegalTab } from './components/LegalModal';
 
@@ -115,6 +123,9 @@ const SmartCaptureModal = lazy(() =>
   import('./components/SmartCaptureModal').then((m) => ({ default: m.SmartCaptureModal }))
 );
 const LedgerView = lazy(() => import('./components/LedgerView').then((m) => ({ default: m.LedgerView })));
+const PropertyTaxView = lazy(() =>
+  import('./components/PropertyTaxView').then((m) => ({ default: m.PropertyTaxView }))
+);
 const TaxExportView = lazy(() =>
   import('./components/TaxExportView').then((m) => ({ default: m.TaxExportView }))
 );
@@ -124,7 +135,7 @@ const SettingsView = lazy(() =>
 const InboxView = lazy(() => import('./components/InboxView').then((m) => ({ default: m.InboxView })));
 const LegalModal = lazy(() => import('./components/LegalModal').then((m) => ({ default: m.LegalModal })));
 
-type NavTab = 'inbox' | 'cases' | 'ledger' | 'export' | 'settings';
+type NavTab = 'inbox' | 'cases' | 'ledger' | 'property_tax' | 'export' | 'settings';
 
 const LAST_BIZ_KEY_PREFIX = 'auction_ledger_last_biz_';
 
@@ -293,7 +304,13 @@ export function App() {
           setAllBatches(demo.batches);
           setDemoBlobs(demo.blobs);
           const tabParam = params.get('tab');
-          if (tabParam === 'inbox' || tabParam === 'ledger' || tabParam === 'export' || tabParam === 'settings') {
+          if (
+            tabParam === 'inbox' ||
+            tabParam === 'ledger' ||
+            tabParam === 'property_tax' ||
+            tabParam === 'export' ||
+            tabParam === 'settings'
+          ) {
             setActiveTab(tabParam);
           } else {
             setActiveTab('cases');
@@ -626,7 +643,7 @@ export function App() {
       setPendingDriveAction({
         details: {
           actionLabel: '새 사업자 전용 Google Drive 폴더 생성',
-          targetDescription: `/낙찰장부_아카이브/${folderLabel}`,
+          targetDescription: `/부동산장부_아카이브/${folderLabel}`,
           itemCount: 1,
           detailNote: '이 사업자의 모든 물건 증빙과 세무사 전달 패키지가 이 폴더에 분리 보관됩니다.',
         },
@@ -672,7 +689,7 @@ export function App() {
     setPendingDriveAction({
       details: {
         actionLabel: '사업자 전용 Google Drive 폴더 생성 / 연결',
-        targetDescription: `/낙찰장부_아카이브/${folderLabel}`,
+        targetDescription: `/부동산장부_아카이브/${folderLabel}`,
         itemCount: 1,
         detailNote: '확인 시 내 Google Drive에 이 사업자 전용 폴더가 생성(또는 기존 폴더 연결)됩니다.',
       },
@@ -1390,7 +1407,7 @@ export function App() {
       setPendingDriveAction({
         details: {
           actionLabel: '증빙 이미지 사업자 전용 Google Drive 폴더 업로드 및 세무장부 기장',
-          targetDescription: `/낙찰장부_아카이브/${bizFolder}/[${ASSET_TYPE_LABELS[targetCase.assetType]}] ${targetCase.caseNumber}/${stdName}`,
+          targetDescription: `/부동산장부_아카이브/${bizFolder}/[${ASSET_TYPE_LABELS[targetCase.assetType]}] ${targetCase.caseNumber}/${stdName}`,
           itemCount: 1,
           detailNote: '확인 시 원본 증빙 이미지가 해당 사업자 전용 Drive 폴더에 업로드되고 세무장부에 링크가 함께 기록됩니다.',
         },
@@ -1583,7 +1600,7 @@ export function App() {
       setPendingDriveAction({
         details: {
           actionLabel: '세무 신고용 엑셀 및 증빙 합본 PDF 사업자 전용 Drive 업로드',
-          targetDescription: `/낙찰장부_아카이브/${bizFolder}/_기간별_세무사전달패키지/${folderLabel}`,
+          targetDescription: `/부동산장부_아카이브/${bizFolder}/_기간별_세무사전달패키지/${folderLabel}`,
           itemCount: 2,
           detailNote: `${pkg.excelFilename} 및 ${pkg.pdfFilename} (총 ${params.filteredEntries.length}건 증빙 포함)`,
         },
@@ -1712,6 +1729,65 @@ export function App() {
     [activeTaxProfile, dashboardSummary.obligationSalesAmount, cases]
   );
 
+  const realEstateTaxAlerts = useMemo(() => {
+    const holdings = buildHeldRealEstatePortfolio(cases);
+    const isCorp =
+      activeTaxProfile?.businessType === 'corporate' ||
+      activeTaxProfile?.businessType === 'corporate_exempt';
+    const singleOneHouse = !isCorp && holdings.filter((h) => h.kind === 'housing').length === 1;
+    const propSummary = calculatePropertyTaxPortfolio(holdings, {
+      isCorporate: isCorp,
+      isSingleHouseholdOneHouse: singleOneHouse,
+      includeUrbanAreaTax: true,
+    });
+    const zongbuSummary = calculateComprehensiveTaxPortfolio(holdings, {
+      isCorporate: isCorp,
+      isSingleHouseholdOneHouse: singleOneHouse,
+      ownerAge: 45,
+      holdingYears: 3,
+      housingFairMarketRatio: 0.6,
+      extraOwnedHousingCount: 0,
+      extraHousingOfficialPrice: 0,
+    });
+    return buildRealEstateTaxAlerts({
+      holdings,
+      cases,
+      profile: activeTaxProfile,
+      propertyTax: propSummary,
+      zongbu: zongbuSummary,
+      todayISO: todayISO(),
+    });
+  }, [cases, activeTaxProfile]);
+
+  const urgentPropertyTaxAlertCount = useMemo(
+    () => realEstateTaxAlerts.filter((a) => a.urgency === 'urgent' || a.urgency === 'upcoming').length,
+    [realEstateTaxAlerts]
+  );
+
+  const handleUpdateCaseTaxMeta = useCallback(
+    async (
+      caseId: string,
+      patch: { officialPrice?: number; isRegulatedArea?: boolean; zongbuExcluded?: boolean }
+    ) => {
+      const target = allCases.find((c) => c.id === caseId);
+      if (!target) return;
+      const nextMetadata = {
+        ...(target.metadata || {}),
+        ...patch,
+      };
+      if (demoMode) {
+        setAllCases((prev) =>
+          prev.map((c) => (c.id === caseId ? { ...c, metadata: nextMetadata } : c))
+        );
+        setBanner({ type: 'success', text: `[${target.title}] 공시가격·보유세 설정이 반영되었습니다 (체험 모드).` });
+        return;
+      }
+      await updateAuctionCase(caseId, { metadata: nextMetadata });
+      setBanner({ type: 'success', text: `[${target.title}] 공시가격·보유세 설정이 저장되었습니다.` });
+    },
+    [allCases, demoMode]
+  );
+
   // O(N) pre-computed stats per case
   const caseStatsMap = useMemo(() => {
     const map = new Map<string, { spent: number; income: number; entryCount: number; docCount: number }>();
@@ -1790,7 +1866,7 @@ export function App() {
           fontSize: 15,
         }}
       >
-        낙찰장부를 준비하고 있습니다...
+        부동산 장부를 준비하고 있습니다...
       </div>
     );
   }
@@ -1910,9 +1986,11 @@ export function App() {
           : '물건 선택'
         : activeTab === 'ledger'
           ? '세무 장부 원장'
-          : activeTab === 'export'
-            ? '직접 세무신고'
-            : '사업자 · 설정';
+          : activeTab === 'property_tax'
+            ? '보유세 · 취득세 계산 & 알림'
+            : activeTab === 'export'
+              ? '직접 세무신고'
+              : '사업자 · 설정';
 
   return (
     <div className="app-shell">
@@ -1921,7 +1999,7 @@ export function App() {
         <div className="brand">
           <img
             src="/icons/icon-192.png"
-            alt="낙찰장부"
+            alt="부동산 장부"
             style={{
               width: 38,
               height: 38,
@@ -1931,7 +2009,7 @@ export function App() {
             }}
           />
           <div>
-            <div className="brand-title">낙찰장부</div>
+            <div className="brand-title">부동산 장부</div>
             <div className="brand-sub">셀프 기장 · 홈택스 신고</div>
           </div>
         </div>
@@ -2010,6 +2088,17 @@ export function App() {
             <span>세무 장부 원장</span>
             {dashboardTotals.warningCount > 0 && (
               <span className="nav-badge">{dashboardTotals.warningCount}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'property_tax' ? 'active' : ''}`}
+            onClick={() => setActiveTab('property_tax')}
+          >
+            <Landmark size={18} />
+            <span>보유세 · 취득세</span>
+            {urgentPropertyTaxAlertCount > 0 && (
+              <span className="nav-badge">{urgentPropertyTaxAlertCount}</span>
             )}
           </button>
           <button
@@ -2225,6 +2314,27 @@ export function App() {
                 onClick={() => setActiveTab('export')}
               >
                 복식부기 서식 보기
+              </button>
+            </div>
+          )}
+
+          {/* Real-Estate Tax Alert Banner (취득세 60일 · 재산세 7/9월 · 종부세 12월) */}
+          {activeTab === 'cases' && !selectedCase && realEstateTaxAlerts.length > 0 && (
+            <div className="alert alert-info no-print" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <BellRing size={18} style={{ flexShrink: 0 }} />
+              <div style={{ flex: 1, minWidth: 200 }}>
+                <strong>보유부동산 세금 알림 ({realEstateTaxAlerts[0].dDayLabel}):</strong>{' '}
+                {realEstateTaxAlerts[0].title} ({realEstateTaxAlerts[0].dueDate})
+                {typeof realEstateTaxAlerts[0].estimatedAmount === 'number' &&
+                  realEstateTaxAlerts[0].estimatedAmount > 0 &&
+                  ` · 예상 ${formatKRW(realEstateTaxAlerts[0].estimatedAmount)}`}
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setActiveTab('property_tax')}
+              >
+                취득세·재산세·종부세 계산 & 알림
               </button>
             </div>
           )}
@@ -2576,6 +2686,15 @@ export function App() {
                 onDeleteEntry={handleDeleteEntry}
                 onPreviewDocument={handlePreviewDocument}
                 onOpenTaxFiling={() => setActiveTab('export')}
+              />
+            )}
+
+            {/* Tab 2.5: Held Real-Estate Acquisition / Property / Comprehensive Tax & Alerts */}
+            {activeTab === 'property_tax' && (
+              <PropertyTaxView
+                cases={cases}
+                profile={activeTaxProfile}
+                onUpdateCaseTaxMeta={handleUpdateCaseTaxMeta}
               />
             )}
 

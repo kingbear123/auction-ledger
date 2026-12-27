@@ -112,7 +112,7 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <img
               src="/icons/icon-192.png"
-              alt="낙찰장부"
+              alt="부동산 장부"
               style={{
                 width: 40,
                 height: 40,
@@ -122,7 +122,7 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
               }}
             />
             <div>
-              <div className="brand-title">낙찰장부</div>
+              <div className="brand-title">부동산 장부</div>
               <div className="brand-sub">Multi-Business Tax Workspace</div>
             </div>
           </div>
@@ -173,7 +173,7 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
                 const bEntries = allEntries.filter(
                   (e) => e.businessId === b.id || (!e.businessId && b.id === primaryBusinessId)
                 );
-                const folderPath = `/낙찰장부_아카이브/${formatBusinessFolderName(b)}`;
+                const folderPath = `/부동산장부_아카이브/${formatBusinessFolderName(b)}`;
 
                 return (
                   <article
@@ -311,7 +311,7 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
                     required
                   />
                   <span className="field-hint">
-                    Google Drive 폴더명: <code>/낙찰장부_아카이브/{businessName.trim() || '사업자명'}{bizRegNo.trim() ? `_${bizRegNo.trim()}` : ''}</code>
+                    Google Drive 폴더명: <code>/부동산장부_아카이브/{businessName.trim() || '사업자명'}{bizRegNo.trim() ? `_${bizRegNo.trim()}` : ''}</code>
                   </span>
                 </div>
 

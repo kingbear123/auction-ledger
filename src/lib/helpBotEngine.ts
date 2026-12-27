@@ -10,7 +10,7 @@ import {
   normalizeAccountingConfig,
 } from './taxBookkeepingEngine';
 
-export type HelpNavTarget = 'cases' | 'inbox' | 'ledger' | 'export' | 'settings';
+export type HelpNavTarget = 'cases' | 'inbox' | 'ledger' | 'property_tax' | 'export' | 'settings';
 
 export type HelpQuickAction =
   | { type: 'navigate'; tab: HelpNavTarget; label: string }
@@ -350,7 +350,7 @@ const KNOWLEDGE_BASE: HelpKnowledgeEntry[] = [
     id: 'kb_acquisition_tax',
     title: '취득세·법무사·인테리어·명도비·중개수수료는 어디에 넣나요?',
     keywords: ['취득세', '등록세', '법무사', '인테리어', '수리비', '명도', '명도비', '중개', '복비', '수수료', '계정', '항목', '자본적', '비용'],
-    body: '지출 항목을 선택하면 낙찰장부가 세법상 자본적지출(취득원가)과 당기 필요경비(판관비)를 자동으로 구분해 기장합니다.',
+    body: '지출 항목을 선택하면 부동산 장부가 세법상 자본적지출(취득원가)과 당기 필요경비(판관비)를 자동으로 구분해 기장합니다.',
     bullets: [
       '취득원가(재고/고정자산 원가 합산): 낙찰잔금, 취득세·등록면허세, 소유권이전 법무사비, 명도비(합의금·강제집행), 자본적 수리·샷시·인테리어 공사비',
       '당기 필요경비(판관비/영업외): 대출이자(지급이자), 재산세·종부세(세금과공과), 공실 관리비, 매도 중개수수료, 단순 도배·장판·청소 등 수익적 수선비',
@@ -373,7 +373,7 @@ const KNOWLEDGE_BASE: HelpKnowledgeEntry[] = [
     id: 'kb_double_entry',
     title: '복식부기(매출 8천만 원) vs 간편장부 · 외부조정 기준',
     keywords: ['복식', '복식부기', '간편장부', '8천', '8000', '외부조정', '자기조정', '기장의무', '기준'],
-    body: '낙찰장부는 사업자의 과세유형과 수입금액(보증금 제외)을 분석해 복식부기·간편장부 의무와 자기/외부조정 여부를 자동 판정합니다.',
+    body: '부동산 장부는 사업자의 과세유형과 수입금액(보증금 제외)을 분석해 복식부기·간편장부 의무와 자기/외부조정 여부를 자동 판정합니다.',
     bullets: [
       '법인사업자: 매출 규모와 무관하게 무조건 복식부기 의무',
       '부동산매매업·도소매업: 일반과세·직전연도 수입금액 기준(복식부기 및 일반 8천만 원 안전기준 반영, 외부조정 6억 원 이상)',
@@ -484,6 +484,19 @@ const KNOWLEDGE_BASE: HelpKnowledgeEntry[] = [
       { type: 'copy_report', label: '오류 리포트 복사' },
     ],
   },
+  {
+    id: 'kb_holding_acquisition_tax',
+    title: '보유부동산에 따른 취득세 · 재산세 · 종부세 계산 및 알림',
+    keywords: ['재산세', '종부세', '종합부동산세', '취득세 계산', '공시가격', '공정시장가액비율', '합산배제', '알림', '캘린더', '보유세', '6월 1일'],
+    body: '[보유세 · 취득세] 탭에서 현재 보유 중인 부동산을 자동 연동해 2026년 지방세법·종부세법 기준 취득세·재산세·종부세와 연간 납부 알림을 한눈에 확인할 수 있습니다.',
+    bullets: [
+      '취득세: 보유 주택 수·조정대상지역·법인 여부·85㎡ 초과 여부에 따라 1~3%, 8%, 12%, 상가·토지 4.6%와 60일 신고 기한을 자동 계산합니다.',
+      '재산세: 6월 1일 과세기준일, 1세대 1주택 공정비율(43~45%)·일반 60%·건축물/토지 70%를 반영해 7월·9월 분납액을 산출합니다.',
+      '종부세: 개인 9억(1주택 12억)·법인 0원 공제, 합산배제 체크, 1주택 연령·보유 공제(최대 80%), 농특세 20%와 12월 15일 납부 알림을 제공합니다.',
+      '[캘린더(.ics) 알림 일괄 등록]을 누르면 구글·애플 캘린더에 7일 전 / 1일 전 알림이 바로 들어갑니다.',
+    ],
+    actions: [{ type: 'navigate', tab: 'property_tax', label: '보유세·취득세 계산 & 알림 열기' }],
+  },
 ];
 
 /** 3. Contextual quick questions tailored to whichever screen the user is currently viewing */
@@ -491,10 +504,17 @@ export function getContextualQuickPrompts(activeTab: HelpNavTarget): string[] {
   switch (activeTab) {
     case 'cases':
       return [
+        '보유부동산에 따른 취득세·재산세·종부세 계산 및 알림 방법',
         '경매·공매·일반매매 등록 및 탱크옥션 자동입력 방법',
         '취득세·법무사·인테리어 비용은 어디에 넣나요?',
         '화면이 멈추거나 오류가 날 때 해결 방법',
-        '여러 사업자 전환 및 데이터 보안 안내',
+      ];
+    case 'property_tax':
+      return [
+        '보유부동산에 따른 취득세·재산세·종부세 계산 및 알림 방법',
+        '취득세·법무사·인테리어·명도비는 어느 항목으로 기장하나요?',
+        '부동산매매업 2개월 예정신고(별지 16호) 안내',
+        '복식부기(8천만 원)·간편장부·외부조정 기준',
       ];
     case 'inbox':
       return [

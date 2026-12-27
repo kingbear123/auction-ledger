@@ -1,4 +1,4 @@
-const CACHE_NAME = 'auction-ledger-shell-v5';
+const CACHE_NAME = 'auction-ledger-shell-v6';
 const PRECACHE_URLS = ['/', '/manifest.json', '/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -48,7 +48,7 @@ self.addEventListener('fetch', (event) => {
               (reqCached) =>
                 reqCached ||
                 new Response(
-                  '<!doctype html><html lang="ko"><meta charset="utf-8"><title>오프라인 — 낙찰장부</title><body style="font-family:sans-serif;padding:32px;text-align:center"><h2>인터넷 연결이 필요합니다</h2><p>네트워크를 다시 연결한 뒤 새로고침해 주세요.</p></body></html>',
+                  '<!doctype html><html lang="ko"><meta charset="utf-8"><title>오프라인 — 부동산 장부</title><body style="font-family:sans-serif;padding:32px;text-align:center"><h2>인터넷 연결이 필요합니다</h2><p>네트워크를 다시 연결한 뒤 새로고침해 주세요.</p></body></html>',
                   { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
                 )
             );

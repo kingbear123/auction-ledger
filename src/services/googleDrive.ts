@@ -5,7 +5,7 @@ import { clearAccessToken, fetchWorkspaceApi, getAccessToken } from './googleAut
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API =
   'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink';
-const ARCHIVE_ROOT_NAME = '낙찰장부_아카이브';
+const ARCHIVE_ROOT_NAME = '부동산장부_아카이브';
 
 export interface DriveUploadResult {
   id: string;

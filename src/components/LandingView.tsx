@@ -31,15 +31,15 @@ export const LandingView: React.FC<LandingViewProps> = ({
         <div className="landing-brand">
           <img
             src="/icons/icon-192.png"
-            alt="낙찰장부 앱 아이콘"
+            alt="부동산 장부 앱 아이콘"
             className="landing-app-icon"
           />
           <div>
             <div className="brand-title" style={{ fontSize: 19 }}>
-              낙찰장부
+              부동산 장부
             </div>
             <div className="brand-sub" style={{ fontSize: 11.5 }}>
-              셀프 세무기장 · 홈택스 직접신고
+              부동산 사업자 셀프 세무기장 · 원본 신고
             </div>
           </div>
         </div>
@@ -61,7 +61,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
         <section className="landing-hero">
           <div className="landing-badge-row">
             <span className="tag tag-cyan">
-              <Sparkles size={12} /> 경매 · 공매 · 일반매매 통합 세무 앱
+              <Sparkles size={12} /> 부동산 매매 · 임대 · 법인 · 경공매 통합 세무 앱
             </span>
             <span className="tag tag-green">
               <ShieldCheck size={12} /> 매출 8천만원 이상 복식부기 자동 판정
@@ -190,7 +190,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
       {/* Play Store Compliance Footer */}
       <footer className="landing-footer">
         <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-          © {new Date().getFullYear()} 낙찰장부 (AuctionLedger). All rights reserved.
+          © {new Date().getFullYear()} 부동산 장부. All rights reserved.
         </div>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12.5 }}>
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenLegal('privacy')}>

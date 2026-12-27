@@ -280,7 +280,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
       {/* Print-only document header (hidden when printing full Douzone A4 sheets which carry their own official headers) */}
       <div className={`print-header ${viewMode === 'douzone_forms' ? 'print-hide-when-dz' : ''}`}>
         <h2 style={{ margin: '0 0 4px', fontSize: 18 }}>
-          낙찰장부 — {isDoubleEntry ? '복식부기 표준 세무신고 서식' : '간편장부 세무신고 서식'}
+          부동산 장부 — {isDoubleEntry ? '복식부기 표준 세무신고 서식' : '간편장부 세무신고 서식'}
         </h2>
         <div style={{ fontSize: 12.5, color: '#334155' }}>
           사업자: {profile?.businessName || '미입력'} ({profile?.bizRegNo || '사업자번호 미입력'}) · 유형:{' '}

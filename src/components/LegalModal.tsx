@@ -88,7 +88,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({
             <div style={{ fontSize: 13.5, lineHeight: 1.7, color: 'var(--text-secondary)' }}>
               <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>1. 수집하는 개인정보 및 이용 목적</h3>
               <p style={{ margin: '0 0 12px' }}>
-                낙찰장부(이하 &quot;서비스&quot;)는 Google 로그인을 통해 이용자의 식별자(UID), 이름, 이메일, 프로필 이미지를 수집하며, 이용자가 직접 입력한 사업자 정보, 경매·공매·일반매매 물건 정보, 영수증 이미지 및 장부 내역을 안전하게 저장·동기화하는 목적으로만 사용합니다.
+                부동산 장부(이하 &quot;서비스&quot;)는 Google 로그인을 통해 이용자의 식별자(UID), 이름, 이메일, 프로필 이미지를 수집하며, 이용자가 직접 입력한 사업자 정보, 경매·공매·일반매매 물건 정보, 영수증 이미지 및 장부 내역을 안전하게 저장·동기화하는 목적으로만 사용합니다.
               </p>
               <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>2. 계정별 완벽 데이터 격리 및 보안</h3>
               <p style={{ margin: '0 0 12px' }}>
@@ -96,7 +96,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({
               </p>
               <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>3. Google Drive 연동 권한 (drive.file)</h3>
               <p style={{ margin: '0 0 12px' }}>
-                Google Drive 연동은 이용자가 명시적으로 동의하고 확인 모달을 승인한 경우에만 실행되며, 서비스가 직접 생성한 앱 전용 폴더(<code>/낙찰장부_아카이브</code>) 내 파일에만 최소 권한(<code>drive.file</code>)으로 접근합니다. 기존 드라이브의 다른 파일은 열람하거나 수정하지 않습니다.
+                Google Drive 연동은 이용자가 명시적으로 동의하고 확인 모달을 승인한 경우에만 실행되며, 서비스가 직접 생성한 앱 전용 폴더(<code>/부동산장부_아카이브</code>) 내 파일에만 최소 권한(<code>drive.file</code>)으로 접근합니다. 기존 드라이브의 다른 파일은 열람하거나 수정하지 않습니다.
               </p>
               <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>4. 카메라 및 사진 접근</h3>
               <p style={{ margin: 0 }}>
@@ -126,7 +126,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({
             <div style={{ fontSize: 13.5, lineHeight: 1.7, color: 'var(--text-secondary)' }}>
               <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>1. 세무 신고 면책 고지</h3>
               <p style={{ margin: '0 0 12px' }}>
-                낙찰장부가 제공하는 간편장부 소득금액계산서, 복식부기 자동 분개장, 표준손익계산서, 표준재무상태표, 부가가치세 및 양도소득세 요약은 세무 기장과 홈택스 직접 신고를 돕기 위한 보조 자료입니다. 본 서비스는 세무사법에 따른 세무대리 서비스가 아니며, 업종별 복식부기 기준(부동산임대업 7,500만 원, 부동산매매업 3억 원, 일반과세자 8,000만 원 등), 감가상각·비교과세(소득세법 제64조)·비과세 요건·세액공제 적용 등 최종 세무 판단 및 신고 책임은 납세자 본인에게 있습니다.
+                부동산 장부가 제공하는 간편장부 소득금액계산서, 복식부기 자동 분개장, 표준손익계산서, 표준재무상태표, 부가가치세 및 양도소득세 요약은 세무 기장과 홈택스 직접 신고를 돕기 위한 보조 자료입니다. 본 서비스는 세무사법에 따른 세무대리 서비스가 아니며, 업종별 복식부기 기준(부동산임대업 7,500만 원, 부동산매매업 3억 원, 일반과세자 8,000만 원 등), 감가상각·비교과세(소득세법 제64조)·비과세 요건·세액공제 적용 등 최종 세무 판단 및 신고 책임은 납세자 본인에게 있습니다.
               </p>
               <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>2. 계정 및 데이터 영구 삭제 방법 (Google Play 정책 준수)</h3>
               <p style={{ margin: 0 }}>
