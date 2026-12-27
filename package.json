@@ -11,6 +11,7 @@
     "lint:rules": "npx eslint firestore.rules"
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
     "exceljs": "^4.4.0",
     "express": "^4.21.2",
     "firebase": "^11.6.1",

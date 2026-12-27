@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { FileSpreadsheet, Printer } from 'lucide-react';
+import { Download, ExternalLink, FileCheck2, FileSpreadsheet, Loader2, Printer } from 'lucide-react';
 import type { UserProfile } from '../types/domain';
+import type { OfficialNtsFillContext, OfficialNtsFormId } from '../lib/ntsOfficialPdfFiller';
 import {
   BUSINESS_TYPE_LABELS,
   type BookkeepingObligationAssessment,
@@ -9,6 +10,54 @@ import {
   type SelfFilingSummary,
   type StatutorySupplementalFormsPackage,
 } from '../lib/taxBookkeepingEngine';
+
+const OFFICIAL_FORM_QUICK_LIST: { id: OfficialNtsFormId; shortLabel: string; formNo: string }[] = [
+  { id: 'form_40_6', shortLabel: '표준재무상태표', formNo: '별지 40의6' },
+  { id: 'form_40_7', shortLabel: '표준손익계산서', formNo: '별지 40의7' },
+  { id: 'form_40_8', shortLabel: '분양원가명세서', formNo: '별지 40의8' },
+  { id: 'form_47', shortLabel: '소득금액조정합계표', formNo: '별지 47호' },
+  { id: 'form_52', shortLabel: '조정후총수입금액', formNo: '별지 52호(2)' },
+  { id: 'form_16', shortLabel: '토지등매매차익', formNo: '별지 16호' },
+  { id: 'form_40_5', shortLabel: '영수증수취명세서', formNo: '별지 40의5' },
+  { id: 'form_74', shortLabel: '간편장부계산서', formNo: '별지 74호' },
+];
+
+const DOC_KEY_TO_OFFICIAL_FORMS: Partial<Record<DouzoneDocKey, OfficialNtsFormId[]>> = {
+  balance_sheet: ['form_40_6'],
+  income_statement: ['form_40_7'],
+  cost_statement: ['form_40_8'],
+  tax_adjustment: ['form_47', 'form_52'],
+  form16: ['form_16'],
+  form40_5: ['form_40_5'],
+  form74: ['form_74'],
+};
+
+function triggerPdfDownload(bytes: Uint8Array, filename: string) {
+  const safeBytes = new Uint8Array(bytes.byteLength);
+  safeBytes.set(bytes);
+  const blob = new Blob([safeBytes], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function openPdfInNewTab(bytes: Uint8Array, filename: string) {
+  const safeBytes = new Uint8Array(bytes.byteLength);
+  safeBytes.set(bytes);
+  const blob = new Blob([safeBytes], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const popup = window.open(url, '_blank', 'noopener,noreferrer');
+  if (!popup) {
+    // Fallback to direct download if popup blocked on mobile browsers
+    triggerPdfDownload(bytes, filename);
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 120_000);
+}
 
 export type DouzoneDocKey =
   | 'all'
@@ -61,6 +110,8 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
 }) => {
   const [selectedDoc, setSelectedDoc] = useState<DouzoneDocKey>('all');
   const [selectedLedgerAccount, setSelectedLedgerAccount] = useState<string>('all');
+  const [pdfBusyKey, setPdfBusyKey] = useState<string | null>(null);
+  const [pdfFeedback, setPdfFeedback] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
 
   const isCorporate = profile?.businessType === 'corporate' || profile?.businessType === 'corporate_exempt';
   const isSimplifiedRegime = obligation.regime === 'simplified';
@@ -69,6 +120,59 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
   const bizRegNo = profile?.bizRegNo || '000-00-00000';
   const periodYear = (periodEnd || periodStart || String(new Date().getFullYear())).slice(0, 4);
   const printDate = new Date().toISOString().slice(0, 10);
+
+  const buildPdfFillContext = (): OfficialNtsFillContext => ({
+    profile,
+    periodStart,
+    periodEnd,
+    obligation,
+    selfSummary,
+    doubleEntry,
+    ntsForms,
+    supplementalForms,
+  });
+
+  const handleGenerateOfficialPdf = async (opts: {
+    key: string;
+    mode: 'download' | 'preview';
+    formId?: OfficialNtsFormId;
+    formIds?: OfficialNtsFormId[];
+  }) => {
+    if (pdfBusyKey) return;
+    setPdfBusyKey(opts.key);
+    setPdfFeedback(null);
+    try {
+      const filler = await import('../lib/ntsOfficialPdfFiller');
+      const ctx = buildPdfFillContext();
+      const result = opts.formId
+        ? await filler.generateOfficialNtsPdfBytes(opts.formId, ctx)
+        : await filler.generateOfficialNtsPackagePdfBytes(ctx, opts.formIds);
+
+      if (opts.mode === 'preview') {
+        openPdfInNewTab(result.bytes, result.filename);
+        setPdfFeedback({
+          kind: 'success',
+          message: `국세청 원본 공식 서식 PDF(${result.pageCount}쪽)를 새 탭으로 열었습니다. 바로 검토·인쇄하실 수 있습니다.`,
+        });
+      } else {
+        triggerPdfDownload(result.bytes, result.filename);
+        setPdfFeedback({
+          kind: 'success',
+          message: `국세청 원본 공식 서식 PDF 저장 완료: ${result.filename} (${result.pageCount}쪽)`,
+        });
+      }
+    } catch (err) {
+      console.error('Failed to generate official NTS PDF:', err);
+      setPdfFeedback({
+        kind: 'error',
+        message: '국세청 원본 서식 PDF 생성 중 오류가 발생했습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.',
+      });
+    } finally {
+      setPdfBusyKey(null);
+    }
+  };
+
+  const activeOfficialForms = DOC_KEY_TO_OFFICIAL_FORMS[selectedDoc];
 
   const shouldShow = (key: Exclude<DouzoneDocKey, 'all'>) => {
     if (selectedDoc !== 'all') return selectedDoc === key;
@@ -261,19 +365,19 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
       <div className="card no-print" style={{ marginBottom: 16 }}>
         <div className="card-header" style={{ flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <h3 className="card-title">국세청 2025/2026 법정 서식 — 더존 스타일 세무서 제출용 출력</h3>
+            <h3 className="card-title">국세청 원본 공식 서식 PDF & 더존 스타일 제출서류 출력</h3>
             <p className="card-subtitle">
-              국세청 공식 개정 서식(<strong>별지 제40호의6·7·8서식 · 별지 제16호 · 별지 제40호의5 · 별지 제47·52호 · 별지 제74호 · 합계잔액시산표 · 계정별원장</strong>)을 정확한 2자리 법정 코드로 A4 인쇄/PDF 및 엑셀 출력합니다.
+              법제처·국세청 <strong>소득세법 시행규칙 원본 PDF 8종을 양식 변경 없이 그대로</strong> 사용하여 장부 금액·사업자정보를 정확한 칸에 자동 기입합니다.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
-              className="btn btn-primary btn-sm"
+              className="btn btn-secondary btn-sm"
               onClick={() => window.print()}
             >
               <Printer size={15} />
-              {selectedDoc === 'all' ? '세무서 제출서류 전체 A4 인쇄 / PDF' : '선택 서식 A4 인쇄 / PDF'}
+              {selectedDoc === 'all' ? '화면 서식 A4 인쇄' : '선택 서식 A4 인쇄'}
             </button>
             <button
               type="button"
@@ -282,9 +386,145 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
               onClick={onDownloadExcel}
             >
               <FileSpreadsheet size={15} />
-              국세청 법정서식 엑셀(.xlsx) 일괄 저장
+              국세청 법정서식 엑셀(.xlsx)
             </button>
           </div>
+        </div>
+
+        {/* Prominent Official Untouched NTS PDF Overlay Panel */}
+        <div
+          style={{
+            background: '#FDF4FF',
+            border: '1.5px solid #F0ABFC',
+            borderRadius: 14,
+            padding: '14px 16px',
+            marginBottom: 14,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+              marginBottom: 10,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <FileCheck2 size={18} style={{ color: '#A21CAF', flexShrink: 0 }} />
+              <strong style={{ fontSize: 14.5, color: '#701A75' }}>
+                국세청 원본 공식 서식 PDF 그대로 작성 (서식 100% 원본 유지)
+              </strong>
+              <span className="tag" style={{ background: '#FFFFFF', color: '#A21CAF', border: '1px solid #F0ABFC' }}>
+                2025/2026 법정 시행규칙 PDF
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={Boolean(pdfBusyKey)}
+                onClick={() =>
+                  handleGenerateOfficialPdf({
+                    key: 'pkg_download',
+                    mode: 'download',
+                  })
+                }
+              >
+                {pdfBusyKey === 'pkg_download' ? <Loader2 size={15} className="spin" /> : <Download size={15} />}
+                {isSimplifiedRegime
+                  ? '국세청 원본 서식 일괄 PDF 저장 (간편장부)'
+                  : '국세청 원본 서식 일괄 PDF 저장 (복식부기)'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={Boolean(pdfBusyKey)}
+                onClick={() =>
+                  handleGenerateOfficialPdf({
+                    key: 'pkg_preview',
+                    mode: 'preview',
+                    formIds: activeOfficialForms,
+                  })
+                }
+              >
+                {pdfBusyKey === 'pkg_preview' ? <Loader2 size={15} className="spin" /> : <ExternalLink size={15} />}
+                {activeOfficialForms ? '현재 서식 원본 PDF 미리보기' : '원본 PDF 새 탭 미리보기 · 인쇄'}
+              </button>
+              {activeOfficialForms && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={Boolean(pdfBusyKey)}
+                  onClick={() =>
+                    handleGenerateOfficialPdf({
+                      key: 'active_download',
+                      mode: 'download',
+                      formId: activeOfficialForms.length === 1 ? activeOfficialForms[0] : undefined,
+                      formIds: activeOfficialForms.length > 1 ? activeOfficialForms : undefined,
+                    })
+                  }
+                >
+                  {pdfBusyKey === 'active_download' ? <Loader2 size={15} className="spin" /> : <Download size={15} />}
+                  현재 선택 서식 원본 PDF 저장
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div style={{ fontSize: 12.5, color: '#6B21A8', marginBottom: 10 }}>
+            국세청·법제처에서 배포한 실제 PDF 서식의 선·제목·서식번호를 단 1픽셀도 바꾸지 않고, 장부 계산값만 정확한 빈칸 좌표에 자동 기입해 드립니다. 개별 서식만 따로 받으시려면 아래 버튼을 누르세요.
+          </div>
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {OFFICIAL_FORM_QUICK_LIST.map((item) => {
+              const isLoading = pdfBusyKey === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={Boolean(pdfBusyKey)}
+                  onClick={() =>
+                    handleGenerateOfficialPdf({
+                      key: item.id,
+                      mode: 'download',
+                      formId: item.id,
+                    })
+                  }
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    height: 30,
+                    padding: '0 10px',
+                    borderRadius: 9999,
+                    border: '1px solid #E9D5FF',
+                    background: '#FFFFFF',
+                    color: '#581C87',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: pdfBusyKey ? 'not-allowed' : 'pointer',
+                    opacity: pdfBusyKey && !isLoading ? 0.55 : 1,
+                  }}
+                >
+                  {isLoading ? <Loader2 size={12} className="spin" /> : <Download size={12} />}
+                  <span>
+                    {item.formNo} {item.shortLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {pdfFeedback && (
+            <div
+              className={`alert ${pdfFeedback.kind === 'error' ? 'alert-error' : 'alert-success'}`}
+              style={{ marginTop: 10, marginBottom: 0, fontSize: 12.5 }}
+            >
+              <div>{pdfFeedback.message}</div>
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
@@ -303,7 +543,7 @@ export const DouzonePrintView: React.FC<DouzonePrintViewProps> = ({
 
         <div className="alert alert-info" style={{ marginBottom: 0, fontSize: 12.5 }}>
           <div>
-            <strong>국세청 공식 서식 기준 반영:</strong> 모든 표준재무상태표(<code>01~91</code>), 표준손익계산서(<code>01~99</code>), 3. 분양원가명세서(<code>01~54</code>) 코드는 <strong>국세청 2025.3.21. 개정 법정 서식</strong>과 1:1 일치합니다. <strong>[A4 인쇄 / PDF]</strong> → <strong>&ldquo;PDF로 저장&rdquo;</strong> + <strong>&ldquo;배경 그래픽&rdquo;</strong> 체크로 즉시 제출용 PDF를 생성하세요.
+            <strong>국세청 공식 서식 기준 반영:</strong> 표준재무상태표(<code>01~91</code>), 표준손익계산서(<code>01~99</code>), 3. 분양원가명세서(<code>01~54</code>)가 <strong>국세청 2025/2026 개정 원본 서식</strong>과 1:1 일치합니다. 상단 <strong>[국세청 원본 서식 일괄 PDF 저장]</strong>으로 세무서 제출용 원본 PDF를 즉시 생성하거나, 아래 화면 미리보기를 확인하세요.
           </div>
         </div>
       </div>

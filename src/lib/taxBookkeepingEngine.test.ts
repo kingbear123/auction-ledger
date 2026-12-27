@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { OfficialNtsFillContext, OfficialNtsFormId } from './ntsOfficialPdfFiller';
 import {
   buildDoubleEntryPackage,
   buildNtsTaxAdjustmentForms,
@@ -8,6 +9,7 @@ import {
   calculateProvisionalFilingDeadline,
   classifyAuctionExpense,
   evaluateBookkeepingObligation,
+  normalizeAccountingConfig,
   NTS_BS_CODE_MAP,
   NTS_IS_CODE_MAP,
 } from './taxBookkeepingEngine';
@@ -519,6 +521,105 @@ describe('Korean Tax Bookkeeping & Double-Entry Accounting Engine', () => {
       biz2Sup.form74.grossIncome + biz2Sup.form74.additions - biz2Sup.form74.deductions
     );
   });
+
+  const createOfficialPdfTestContext = async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+    const cache = new Map<string, Uint8Array>();
+    const assetLoader = async (publicRelativePath: string) => {
+      const hit = cache.get(publicRelativePath);
+      if (hit) return hit;
+      const bytes = new Uint8Array(fs.readFileSync(path.join(process.cwd(), 'public', publicRelativePath)));
+      cache.set(publicRelativePath, bytes);
+      return bytes;
+    };
+    const makeCtx = (bizId: string): OfficialNtsFillContext => {
+      const biz = demo.businesses.find((b) => b.id === bizId)!;
+      const cases = demo.cases.filter((c) => c.businessId === bizId);
+      const entries = demo.entries.filter((e) => e.businessId === bizId);
+      const cfg = normalizeAccountingConfig(biz.accountingConfig);
+      const selfSummary = buildSelfFilingSummary(entries, cases, entries, biz);
+      const obligation = evaluateBookkeepingObligation(biz, selfSummary.obligationSalesAmount, 'auto', cases);
+      const doubleEntry = buildDoubleEntryPackage(entries, cases, entries, cfg);
+      const ntsForms = buildNtsTaxAdjustmentForms({
+        selfSummary,
+        doubleEntry,
+        profile: biz,
+        cases,
+        entries,
+        accountingConfig: cfg,
+      });
+      const supplementalForms = buildStatutorySupplementalForms({
+        entries,
+        allEntries: entries,
+        cases,
+        selfSummary,
+        doubleEntry,
+        ntsForms,
+      });
+      return {
+        profile: biz,
+        periodStart: '2026-01-01',
+        periodEnd: '2026-12-31',
+        obligation,
+        selfSummary,
+        doubleEntry,
+        ntsForms,
+        supplementalForms,
+        assetLoader,
+      };
+    };
+    return { doubleCtx: makeCtx('demo-biz-1'), simpleCtx: makeCtx('demo-biz-2') };
+  };
+
+  test('NTS-5a: Official untouched 2026 NTS PDF overlay engine fills all 8 individual statutory forms cleanly', async () => {
+    const { generateOfficialNtsPdfBytes, OFFICIAL_NTS_FORMS } = await import('./ntsOfficialPdfFiller');
+    expect(OFFICIAL_NTS_FORMS.length).toBe(8);
+    const { doubleCtx, simpleCtx } = await createOfficialPdfTestContext();
+
+    const expectedPages: [OfficialNtsFormId, OfficialNtsFillContext, number][] = [
+      ['form_40_6', doubleCtx, 2],
+      ['form_40_7', doubleCtx, 2],
+      ['form_40_8', doubleCtx, 1],
+      ['form_47', doubleCtx, 1],
+      ['form_52', doubleCtx, 2],
+      ['form_16', doubleCtx, 5],
+      ['form_40_5', doubleCtx, 3],
+      ['form_74', simpleCtx, 4],
+    ];
+
+    for (const [formId, ctx, pages] of expectedPages) {
+      const res = await generateOfficialNtsPdfBytes(formId, ctx);
+      expect(res.pageCount).toBe(pages);
+      expect(res.bytes.byteLength).toBeGreaterThan(50_000);
+      expect(String.fromCharCode(...res.bytes.slice(0, 5))).toBe('%PDF-');
+      expect(res.filename.endsWith('.pdf')).toBe(true);
+    }
+  });
+
+  test('NTS-5b: Official untouched NTS merged filing packages bundle double-entry (16p) and simplified (7p) PDFs', async () => {
+    const { generateOfficialNtsPackagePdfBytes } = await import('./ntsOfficialPdfFiller');
+    const { doubleCtx, simpleCtx } = await createOfficialPdfTestContext();
+
+    const doublePkg = await generateOfficialNtsPackagePdfBytes(doubleCtx);
+    expect(doublePkg.includedForms).toEqual([
+      'form_40_6',
+      'form_40_7',
+      'form_40_8',
+      'form_47',
+      'form_52',
+      'form_16',
+      'form_40_5',
+    ]);
+    expect(doublePkg.pageCount).toBe(2 + 2 + 1 + 1 + 2 + 5 + 3);
+    expect(String.fromCharCode(...doublePkg.bytes.slice(0, 5))).toBe('%PDF-');
+
+    const simplePkg = await generateOfficialNtsPackagePdfBytes(simpleCtx);
+    expect(simplePkg.includedForms).toEqual(['form_74', 'form_40_5']);
+    expect(simplePkg.pageCount).toBe(4 + 3);
+    expect(String.fromCharCode(...simplePkg.bytes.slice(0, 5))).toBe('%PDF-');
+  });
 });
+
 
 

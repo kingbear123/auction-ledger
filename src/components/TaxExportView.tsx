@@ -10,9 +10,11 @@ import {
   Download,
   ExternalLink,
   FileArchive,
+  FileCheck2,
   FileSpreadsheet,
   FileText,
   HardDriveUpload,
+  Loader2,
   Plus,
   Printer,
   Save,
@@ -81,6 +83,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
   const [caseIdFilter, setCaseIdFilter] = useState('all');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const [officialPdfBusy, setOfficialPdfBusy] = useState(false);
 
   // Opening balance / financing / prior-year revenue config draft
   const [showConfigPanel, setShowConfigPanel] = useState(false);
@@ -296,9 +299,9 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
       <div className={`card ${viewMode === 'douzone_forms' ? 'print-hide-when-dz' : ''}`}>
         <div className="card-header" style={{ flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <h2 className="card-title">세무신고 · 더존 양식 출력 (세무서 제출서류 & 홈택스 직접신고)</h2>
+            <h2 className="card-title">세무신고 · 국세청 원본 서식 PDF & 더존 양식 출력</h2>
             <p className="card-subtitle">
-              더존 Smart A와 동일한 <strong>세무서 제출용 공식 신고서류(표준대차대조표·손익계산서·원가명세서·시산표·별지47/52호·계정별원장)</strong>를 A4 인쇄/PDF 및 엑셀로 출력합니다.
+              법제처·국세청 <strong>소득세법 시행규칙 원본 PDF 8종을 서식 변경 없이 그대로 작성</strong>하고, 더존 스타일 제출서류·엑셀·홈택스 항목 복사를 한 번에 제공합니다.
             </p>
           </div>
           <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -307,8 +310,8 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
               className={`chip-btn ${viewMode === 'douzone_forms' ? 'selected' : ''}`}
               onClick={() => setViewMode('douzone_forms')}
             >
-              <Printer size={14} />
-              더존 양식 출력 (세무서 제출서류)
+              <FileCheck2 size={14} />
+              국세청 원본 PDF · 제출서류
             </button>
             <button
               type="button"
@@ -2096,6 +2099,44 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
               <button
                 type="button"
                 className="btn btn-primary"
+                disabled={busy || officialPdfBusy || filteredEntries.length === 0}
+                onClick={async () => {
+                  setOfficialPdfBusy(true);
+                  try {
+                    const filler = await import('../lib/ntsOfficialPdfFiller');
+                    const res = await filler.generateOfficialNtsPackagePdfBytes({
+                      profile,
+                      periodStart,
+                      periodEnd,
+                      obligation,
+                      selfSummary,
+                      doubleEntry,
+                      ntsForms,
+                      supplementalForms,
+                    });
+                    const safeBytes = new Uint8Array(res.bytes.byteLength);
+                    safeBytes.set(res.bytes);
+                    const blob = new Blob([safeBytes], { type: 'application/pdf' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = res.filename;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                  } finally {
+                    setOfficialPdfBusy(false);
+                  }
+                }}
+              >
+                {officialPdfBusy ? <Loader2 size={16} className="spin" /> : <FileCheck2 size={16} />}
+                {officialPdfBusy ? '국세청 원본 PDF 생성 중...' : '국세청 원본 공식 서식 일괄 PDF'}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-secondary"
                 disabled={busy || filteredEntries.length === 0}
                 onClick={() =>
                   onGenerateExport({
