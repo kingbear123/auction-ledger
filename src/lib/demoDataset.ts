@@ -8,6 +8,7 @@ import type {
   UserProfile,
 } from '../types/domain';
 import { getDefaultChecklist } from './taxBookkeepingEngine';
+import { buildCorporateHighVolumeDemoSlice } from './highVolumeDemoData';
 
 export interface DemoDatasetBundle {
   profile: UserProfile;
@@ -1042,13 +1043,15 @@ export function buildVirtualDemoDataset(ownerId = 'demo-user'): DemoDatasetBundl
     },
   ];
 
+  const corpSlice = buildCorporateHighVolumeDemoSlice(ownerId, y, now);
+
   return {
     profile,
-    businesses: [biz1, biz2],
-    cases,
-    documents,
-    blobs,
-    entries,
-    batches: [],
+    businesses: [biz1, biz2, corpSlice.business],
+    cases: [...cases, ...corpSlice.cases],
+    documents: [...documents, ...corpSlice.documents],
+    blobs: { ...blobs, ...corpSlice.blobs },
+    entries: [...entries, ...corpSlice.entries],
+    batches: [...corpSlice.batches],
   };
 }

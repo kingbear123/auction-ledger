@@ -316,7 +316,9 @@ export function App() {
           setProfile(demo.profile);
           setBusinesses(demo.businesses);
           setBusinessesLoaded(true);
-          setActiveBusinessId(demo.businesses[0]?.id || null);
+          const bizParam = params.get('biz');
+          const matchedBiz = bizParam ? demo.businesses.find((b) => b.id === bizParam) : null;
+          setActiveBusinessId(matchedBiz?.id || demo.businesses[0]?.id || null);
           setAllCases(demo.cases);
           setAllDocuments(demo.documents);
           setAllEntries(demo.entries);
@@ -439,7 +441,7 @@ export function App() {
     setCaseKeyword('');
     setBanner({
       type: 'info',
-      text: '가상 데이터 체험 모드가 시작되었습니다! [한빛부동산매매(매출 8천만↑ 복식부기)]와 [김한빛 주택임대(면세 간편장부)]를 자유롭게 전환하며 모든 기능을 눌러보세요.',
+      text: '가상 데이터 체험 모드가 시작되었습니다! [한빛부동산매매(개인 복식부기)], [김한빛 주택임대(면세 간편장부)], [(주)한빛자산개발(법인 · 8물건 · 110건+ 대용량)]을 전환하며 테스트해 보세요.',
     });
   };
 

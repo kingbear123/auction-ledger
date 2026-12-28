@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { AuctionCase, LedgerEntry, UserProfile } from '../types/domain';
 import {
+  generateLargeSampleStatementCsv,
   generateSampleStatementCsv,
   parseBankCardStatementFile,
   reclassifyStatementRow,
@@ -113,25 +114,39 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
     }
   };
 
-  const handleDownloadSample = (kind: StatementKind) => {
-    const csv = '\uFEFF' + generateSampleStatementCsv(kind);
+  const handleDownloadSample = (kind: StatementKind, large = false) => {
+    const csv = '\uFEFF' + (large ? generateLargeSampleStatementCsv(kind, 60) : generateSampleStatementCsv(kind));
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = kind === 'bank' ? '샘플_은행거래내역.csv' : '샘플_카드이용내역.csv';
+    a.download =
+      kind === 'bank'
+        ? large
+          ? '대용량60건_은행거래내역.csv'
+          : '샘플_은행거래내역.csv'
+        : large
+          ? '대용량60건_카드이용내역.csv'
+          : '샘플_카드이용내역.csv';
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const handleRunSampleImmediately = async (kind: StatementKind) => {
-    const csv = generateSampleStatementCsv(kind);
+  const handleRunSampleImmediately = async (kind: StatementKind, large = false) => {
+    const csv = large ? generateLargeSampleStatementCsv(kind, 60) : generateSampleStatementCsv(kind);
     const bytes = new TextEncoder().encode(csv);
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     await processFile({
-      name: kind === 'bank' ? '샘플_은행거래내역.csv' : '샘플_카드이용내역.csv',
+      name:
+        kind === 'bank'
+          ? large
+            ? '대용량60건_은행거래내역.csv'
+            : '샘플_은행거래내역.csv'
+          : large
+            ? '대용량60건_카드이용내역.csv'
+            : '샘플_카드이용내역.csv',
       arrayBuffer: async () => buffer,
     });
   };
@@ -398,18 +413,27 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
                       type="button"
                       className="btn btn-primary btn-sm"
                       disabled={parsing}
-                      onClick={() => void handleRunSampleImmediately('bank')}
+                      onClick={() => void handleRunSampleImmediately('bank', false)}
                     >
                       <Sparkles size={13} />
-                      샘플 은행내역 바로 인식
+                      기본 5건
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={parsing}
+                      onClick={() => void handleRunSampleImmediately('bank', true)}
+                    >
+                      <Sparkles size={13} />
+                      대용량 60건 바로 인식
                     </button>
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      onClick={() => handleDownloadSample('bank')}
+                      onClick={() => handleDownloadSample('bank', true)}
                     >
                       <Download size={13} />
-                      CSV 저장
+                      60건 CSV 저장
                     </button>
                   </div>
                 </div>
@@ -425,20 +449,29 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <button
                       type="button"
-                      className="btn btn-secondary btn-sm"
+                      className="btn btn-primary btn-sm"
                       disabled={parsing}
-                      onClick={() => void handleRunSampleImmediately('card')}
+                      onClick={() => void handleRunSampleImmediately('card', false)}
                     >
                       <Sparkles size={13} />
-                      샘플 카드내역 바로 인식
+                      기본 5건
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={parsing}
+                      onClick={() => void handleRunSampleImmediately('card', true)}
+                    >
+                      <Sparkles size={13} />
+                      대용량 60건 바로 인식
                     </button>
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      onClick={() => handleDownloadSample('card')}
+                      onClick={() => handleDownloadSample('card', true)}
                     >
                       <Download size={13} />
-                      CSV 저장
+                      60건 CSV 저장
                     </button>
                   </div>
                 </div>

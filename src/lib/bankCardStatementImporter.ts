@@ -1117,3 +1117,82 @@ export function generateSampleStatementCsv(kind: StatementKind): string {
     '2026-04-18,반짝입주청소,456-78-90123,380000,0,정상매입,준공청소',
   ].join('\n');
 }
+
+/** Generate a large multi-month (default 60 rows) Korean bank or card statement CSV for stress testing */
+export function generateLargeSampleStatementCsv(kind: StatementKind, rowCount = 60): string {
+  const count = Math.max(10, Math.min(300, Math.round(rowCount)));
+  const year = new Date().getFullYear();
+
+  if (kind === 'bank') {
+    const lines = [
+      `은행 1년 대용량 거래내역서 (테스트 ${count}건)`,
+      `계좌번호,110-987-654321,조회기간,${year}-01-01 ~ ${year}-12-31`,
+      '',
+      '거래일시,적요,기재내용,찾으신금액,맡기신금액,거래후잔액,비고',
+    ];
+    let balance = 280_000_000;
+    const bankTemplates: Array<{ kind: 'in' | 'out'; type: string; desc: string; baseAmt: number; note: string }> = [
+      { kind: 'in', type: '타행입금', desc: '분당상가 임차인 월세 임대료', baseAmt: 3_500_000, note: '상가임대' },
+      { kind: 'in', type: '타행입금', desc: '송도오피스텔 임차인 월세', baseAmt: 1_250_000, note: '오피스텔' },
+      { kind: 'out', type: '자동이체', desc: 'KB국민은행 경락잔금 대출이자', baseAmt: 1_420_000, note: '대출이자' },
+      { kind: 'out', type: '자동이체', desc: '한국전력 전기요금 및 공실 관리비', baseAmt: 185_000, note: '관리비' },
+      { kind: 'out', type: '지방세납부', desc: '위택스 취득세 및 지방교육세 납부', baseAmt: 4_850_000, note: '세무과' },
+      { kind: 'out', type: '계좌이체', desc: '정성법무사 소유권이전 등기비', baseAmt: 920_000, note: '등기' },
+      { kind: 'in', type: '타행입금', desc: '임차인 관리비 공과금 정산', baseAmt: 240_000, note: '정산수입' },
+      { kind: 'out', type: '계좌이체', desc: '강남공인중개사 중개보수', baseAmt: 1_100_000, note: '복비' },
+      { kind: 'out', type: '계좌이체', desc: '전소유자 체납관리비 대납', baseAmt: 620_000, note: '체납정리' },
+      { kind: 'in', type: '타행입금', desc: '신규 임차인 임대보증금 수령', baseAmt: 15_000_000, note: '보증금' },
+      { kind: 'out', type: '자동이체', desc: '지자체 재산세 정기분 납부', baseAmt: 780_000, note: '재산세' },
+      { kind: 'in', type: '법원입금', desc: '지방법원 경매 배당금 출급', baseAmt: 2_300_000, note: '배당' },
+    ];
+
+    for (let i = 0; i < count; i++) {
+      const tpl = bankTemplates[i % bankTemplates.length];
+      const month = String((i % 12) + 1).padStart(2, '0');
+      const day = String(Math.min(28, 3 + Math.floor((i * 5) % 24))).padStart(2, '0');
+      const amount = tpl.baseAmt + ((i % 4) * 25_000);
+      const outAmt = tpl.kind === 'out' ? amount : 0;
+      const inAmt = tpl.kind === 'in' ? amount : 0;
+      balance = Math.max(10_000_000, balance - outAmt + inAmt);
+      lines.push(
+        `${year}.${month}.${day} 10:${String((i * 7) % 59).padStart(2, '0')}:00,${tpl.type},${tpl.desc} #${i + 1},${outAmt},${inAmt},${balance},${tpl.note}`
+      );
+    }
+    lines.push(`합계,,,0,0,,`);
+    return lines.join('\n');
+  }
+
+  const lines = [
+    `법인/사업자 신용카드 대용량 이용내역서 (테스트 ${count}건)`,
+    `카드번호,4579-****-****-5678,이용기간,${year}-01-01 ~ ${year}-12-31`,
+    '',
+    '이용일자,가맹점명,가맹점사업자번호,승인금액,부가세,승인상태,비고',
+  ];
+  const cardTemplates: Array<{ merchant: string; bizNo: string; baseAmt: number; vatRate: number; note: string }> = [
+    { merchant: 'LG하우시스 창호 샷시시공', bizNo: '120-81-54321', baseAmt: 3_300_000, vatRate: 0.1, note: '창호교체' },
+    { merchant: '경동나비엔 보일러설비', bizNo: '135-82-11223', baseAmt: 1_210_000, vatRate: 0.1, note: '보일러' },
+    { merchant: '깔끔도배장판 인테리어', bizNo: '211-09-77889', baseAmt: 880_000, vatRate: 0.1, note: '도배장판' },
+    { merchant: '반짝입주청소 서비스', bizNo: '456-78-90123', baseAmt: 385_000, vatRate: 0.1, note: '입주청소' },
+    { merchant: '삼성화재 주택화재보험', bizNo: '345-67-89012', baseAmt: 148_000, vatRate: 0, note: '보험료' },
+    { merchant: '을지로철물조명 자재', bizNo: '201-17-33290', baseAmt: 264_000, vatRate: 0.1, note: '조명도어락' },
+    { merchant: 'GS칼텍스 임장주유소', bizNo: '124-81-55019', baseAmt: 88_000, vatRate: 0.1, note: '유류비' },
+    { merchant: '다이소 현장소모품', bizNo: '214-81-33445', baseAmt: 33_000, vatRate: 0.1, note: '소모품' },
+    { merchant: '대한방수배관 설비공사', bizNo: '301-12-44556', baseAmt: 1_980_000, vatRate: 0.1, note: '누수방수' },
+    { merchant: '마포광고 현수막제작', bizNo: '105-33-90127', baseAmt: 220_000, vatRate: 0.1, note: '임대홍보' },
+  ];
+
+  for (let i = 0; i < count; i++) {
+    const tpl = cardTemplates[i % cardTemplates.length];
+    const month = String((i % 12) + 1).padStart(2, '0');
+    const day = String(Math.min(28, 2 + Math.floor((i * 3) % 25))).padStart(2, '0');
+    const isCancel = i > 0 && i % 15 === 0; // 4 intentional cancellations out of 60 rows
+    const rawAmt = tpl.baseAmt + ((i % 5) * 11_000);
+    const amt = isCancel ? -rawAmt : rawAmt;
+    const vat = tpl.vatRate > 0 ? Math.round((Math.abs(rawAmt) / 11)) : 0;
+    const status = isCancel ? '승인취소' : '정상매입';
+    lines.push(
+      `${year}-${month}-${day},${tpl.merchant} #${i + 1},${tpl.bizNo},${amt},${isCancel ? -vat : vat},${status},${tpl.note}`
+    );
+  }
+  return lines.join('\n');
+}
