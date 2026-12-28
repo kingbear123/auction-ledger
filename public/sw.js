@@ -1,4 +1,4 @@
-const CACHE_NAME = 'auction-ledger-shell-v11';
+const CACHE_NAME = 'auction-ledger-shell-v12';
 const PRECACHE_URLS = ['/', '/manifest.json', '/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {

@@ -359,4 +359,362 @@ describe('2026 Korean Real-Estate Tax Engine (취득세 · 재산세 · 종부�
 
     expect(evalNext.filter((h) => h.isTaxableOnJuneFirst).length).toBe(5);
   });
+
+  test('RT-7 (사례 1): 6월 1일 당일 매도(비과세) vs 6월 1일 당일 취득(과세) vs 6월 2일 취득(올해 비과세) 경계일 정밀 검증', () => {
+    const baseMeta = {
+      saleType: 'auction' as const,
+      address: '서울특별시 마포구 아현동',
+      propertySubtype: 'apartment' as const,
+      exclusiveAreaSqm: 84,
+      officialPrice: 700_000_000,
+    };
+    const cases = [
+      {
+        id: 'b-sold-june1',
+        ownerId: 'u',
+        assetType: 'real_estate' as const,
+        caseNumber: '1',
+        courtName: '서울서부지법',
+        title: '6월 1일 당일 매도 아파트',
+        taxType: 'exempt' as const,
+        winningBidAmount: 900_000_000,
+        depositAmount: 90_000_000,
+        bidDate: '2025-02-01',
+        balanceDueDate: '2025-03-10',
+        status: 'holding' as const, // 매도 상태 미변경이어도 장부 매도잔금일로 자동 감지!
+        metadata: baseMeta,
+        checklist: [],
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'b-acq-june1',
+        ownerId: 'u',
+        assetType: 'real_estate' as const,
+        caseNumber: '2',
+        courtName: '서울서부지법',
+        title: '6월 1일 당일 잔금 취득 아파트',
+        taxType: 'exempt' as const,
+        winningBidAmount: 850_000_000,
+        depositAmount: 85_000_000,
+        bidDate: '2026-04-20',
+        balanceDueDate: '2026-06-01',
+        status: 'holding' as const,
+        metadata: baseMeta,
+        checklist: [],
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'b-acq-june2',
+        ownerId: 'u',
+        assetType: 'real_estate' as const,
+        caseNumber: '3',
+        courtName: '일반매매',
+        title: '6월 2일 잔금 취득 아파트 (하루 차이 절세)',
+        taxType: 'exempt' as const,
+        winningBidAmount: 850_000_000,
+        depositAmount: 85_000_000,
+        bidDate: '2026-04-25',
+        balanceDueDate: '2026-06-02',
+        status: 'holding' as const,
+        metadata: baseMeta,
+        checklist: [],
+        createdAt: '',
+        updatedAt: '',
+      },
+    ];
+    const entries = [
+      // 계약금은 5월 15일이지만 잔금이 6월 1일 -> 6월 1일 매수인 귀속이므로 매도인(본인) 비과세!
+      {
+        id: 'e-adv',
+        ownerId: 'u',
+        caseId: 'b-sold-june1',
+        evidenceCode: 'EV-1',
+        transactionDate: '2026-05-15',
+        ledgerSection: 'income' as const,
+        auctionCategory: '계약금·중도금 수령',
+        description: '매도 계약금',
+        counterpartyName: '매수인',
+        counterpartyBizNo: '',
+        supplyAmount: 100_000_000,
+        vatAmount: 0,
+        totalAmount: 100_000_000,
+        paymentMethod: 'transfer' as const,
+        evidenceType: 'transfer_agreement' as const,
+        isVatDeductible: false,
+        expenditureNature: 'income' as const,
+        warningFlags: [],
+        isVerified: true,
+        memo: '',
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'e-bal',
+        ownerId: 'u',
+        caseId: 'b-sold-june1',
+        evidenceCode: 'EV-2',
+        transactionDate: '2026-06-01',
+        ledgerSection: 'income' as const,
+        auctionCategory: '매도대금(양도/매각)',
+        description: '6월 1일 매도 잔금 완료',
+        counterpartyName: '매수인',
+        counterpartyBizNo: '',
+        supplyAmount: 950_000_000,
+        vatAmount: 0,
+        totalAmount: 950_000_000,
+        paymentMethod: 'transfer' as const,
+        evidenceType: 'transfer_agreement' as const,
+        isVatDeductible: false,
+        expenditureNature: 'income' as const,
+        warningFlags: [],
+        isVerified: true,
+        memo: '',
+        createdAt: '',
+        updatedAt: '',
+      },
+    ];
+
+    const res2026 = evaluateJuneFirstHoldings(cases, entries, 2026);
+    const soldJune1 = res2026.find((x) => x.caseId === 'b-sold-june1')!;
+    const acqJune1 = res2026.find((x) => x.caseId === 'b-acq-june1')!;
+    const acqJune2 = res2026.find((x) => x.caseId === 'b-acq-june2')!;
+
+    expect(soldJune1.juneFirstStatus).toBe('exempt_sold_before');
+    expect(soldJune1.isTaxableOnJuneFirst).toBe(false);
+    expect(soldJune1.juneFirstBadgeLabel).toContain('6.1 당일 매도');
+
+    expect(acqJune1.juneFirstStatus).toBe('taxable_holding');
+    expect(acqJune1.isTaxableOnJuneFirst).toBe(true);
+
+    expect(acqJune2.juneFirstStatus).toBe('exempt_acquired_after');
+    expect(acqJune2.isTaxableOnJuneFirst).toBe(false);
+
+    // 2027년에는 6월 2일 취득 물건이 과세 대상에 자동 편입!
+    const res2027 = evaluateJuneFirstHoldings(cases, entries, 2027);
+    expect(res2027.find((x) => x.caseId === 'b-acq-june2')!.isTaxableOnJuneFirst).toBe(true);
+  });
+
+  test('RT-8 (사례 2): 공시가격 15억 1주택 — 고령(66세)·장기보유(12년) 단독명의 70% 공제 vs 부부 50:50 공동명의 종부세 0원 비교', () => {
+    const soleApt: HeldPropertyTaxItem[] = [
+      {
+        caseId: 'apt-15',
+        caseNumber: '1',
+        title: '서초 15억 아파트',
+        address: '서울특별시 서초구',
+        kind: 'housing',
+        acquisitionPrice: 2_100_000_000,
+        officialPrice: 1_500_000_000,
+        isEstimatedOfficialPrice: false,
+        exclusiveAreaSqm: 84,
+        isRegulatedArea: true,
+        zongbuExcluded: false,
+        ownershipSharePct: 100,
+        status: 'holding',
+      },
+    ];
+    const jointApt: HeldPropertyTaxItem[] = [{ ...soleApt[0], ownershipSharePct: 50 }];
+
+    // 단독명의: 12억 공제 + 65~69세(30%) + 10~14년(40%) = 70% 세액공제
+    const soleZb = calculateComprehensiveTaxPortfolio(soleApt, {
+      isCorporate: false,
+      isSingleHouseholdOneHouse: true,
+      ownerAge: 66,
+      holdingYears: 12,
+      housingFairMarketRatio: 0.6,
+      extraOwnedHousingCount: 0,
+      extraHousingOfficialPrice: 0,
+    });
+    expect(soleZb.housingBasicDeduction).toBe(1_200_000_000);
+    expect(soleZb.housingAgeCreditRate).toBe(0.3);
+    expect(soleZb.housingHoldingCreditRate).toBe(0.4);
+    expect(soleZb.housingCombinedCreditRate).toBe(0.7);
+    expect(soleZb.isTaxable).toBe(true);
+    expect(soleZb.totalZongbuDue).toBeGreaterThan(0);
+
+    // 부부 50:50 공동명의: 각 7.5억 <= 인별 9억 공제 -> 종부세 완전 0원!
+    const jointZb = calculateComprehensiveTaxPortfolio(jointApt, {
+      isCorporate: false,
+      isSingleHouseholdOneHouse: false,
+      ownerAge: 66,
+      holdingYears: 12,
+      housingFairMarketRatio: 0.6,
+      extraOwnedHousingCount: 0,
+      extraHousingOfficialPrice: 0,
+    });
+    expect(jointZb.totalHousingOfficialPrice).toBe(750_000_000);
+    expect(jointZb.isTaxable).toBe(false);
+    expect(jointZb.totalZongbuDue).toBe(0);
+  });
+
+  test('RT-9 (사례 3): 공시가격 9,000만 원 지방 저가주택 — 다주택/법인 취득세 중과 제외(1.1%) & 재산세 20만 원 이하 7월 일시납부', () => {
+    // 3주택 보유 개인 또는 법인이 공시가격 1억 이하 저가주택(취득가 1.1억, 59㎡) 경매 취득
+    const lowPriceAcq = calculateAcquisitionTax({
+      propertyKind: 'housing',
+      acquisitionPrice: 110_000_000,
+      exclusiveAreaSqm: 59,
+      isCorporate: true,
+      ownedHousingCountBefore: 3,
+      isRegulatedArea: false,
+      isLowPriceUnder100M: true,
+      ownershipSharePct: 100,
+    });
+    expect(lowPriceAcq.baseTaxRate).toBe(0.01); // 12% 중과 제외 -> 1% 일반세율!
+    expect(lowPriceAcq.ruralSpecialTax).toBe(0);
+    expect(lowPriceAcq.totalTax).toBe(1_210_000); // 1.1% 정확히 121만 원
+
+    // 공시가격 9,000만 원 주택 재산세: 과표 5,400만 원 -> 본세 54,000원(<=20만) -> 7월 전액 일시납부!
+    const lowPriceProp = calculatePropertyTaxPortfolio(
+      [
+        {
+          caseId: 'low-1',
+          caseNumber: '1',
+          title: '지방 소형 아파트',
+          address: '충청북도 청주시',
+          kind: 'housing',
+          acquisitionPrice: 110_000_000,
+          officialPrice: 90_000_000,
+          isEstimatedOfficialPrice: false,
+          exclusiveAreaSqm: 59,
+          isRegulatedArea: false,
+          zongbuExcluded: false,
+          ownershipSharePct: 100,
+          status: 'holding',
+        },
+      ],
+      { isCorporate: true, isSingleHouseholdOneHouse: false, includeUrbanAreaTax: true }
+    );
+    expect(lowPriceProp.rows[0].isJulyLumpSum).toBe(true);
+    expect(lowPriceProp.totalSeptemberDue).toBe(0);
+    expect(lowPriceProp.totalJulyDue).toBe(lowPriceProp.totalAnnualPropertyTax);
+  });
+
+  test('RT-10 (사례 4): 생애최초 무주택자 11억 아파트(200만 원 감면 적용) vs 12.5억 아파트(12억 초과 감면 불가)', () => {
+    const eligible = calculateAcquisitionTax({
+      propertyKind: 'housing',
+      acquisitionPrice: 1_100_000_000,
+      exclusiveAreaSqm: 84,
+      isCorporate: false,
+      ownedHousingCountBefore: 0,
+      isRegulatedArea: true,
+      isLowPriceUnder100M: false,
+      firstTimeReliefLimit: 2_000_000,
+      ownershipSharePct: 100,
+    });
+    expect(eligible.baseTaxRate).toBe(0.03);
+    expect(eligible.firstTimeDiscount).toBe(2_000_000);
+    expect(eligible.acquisitionTax).toBe(31_000_000); // 3,300만 - 200만 감면
+    expect(eligible.ruralSpecialTax).toBe(0); // 84㎡ 비과세
+
+    const overCap = calculateAcquisitionTax({
+      propertyKind: 'housing',
+      acquisitionPrice: 1_250_000_000,
+      exclusiveAreaSqm: 84,
+      isCorporate: false,
+      ownedHousingCountBefore: 0,
+      isRegulatedArea: true,
+      isLowPriceUnder100M: false,
+      firstTimeReliefLimit: 2_000_000,
+      ownershipSharePct: 100,
+    });
+    expect(overCap.firstTimeDiscount).toBe(0); // 12억 초과 감면 제외!
+    expect(overCap.acquisitionTax).toBe(37_500_000);
+  });
+
+  test('RT-11 (사례 5): 다주택자 3채(공시가 합계 24억) — 합산배제 미적용(종부세 발생·분납 가능) vs 임대등록 2채 합산배제(종부세 0원) & 조정지역 3주택 12% 중과', () => {
+    const threeHomes: HeldPropertyTaxItem[] = [
+      {
+        caseId: 'm1',
+        caseNumber: '1',
+        title: '강남 실거주 아파트',
+        address: '서울특별시 강남구',
+        kind: 'housing',
+        acquisitionPrice: 1_300_000_000,
+        officialPrice: 900_000_000,
+        isEstimatedOfficialPrice: false,
+        exclusiveAreaSqm: 84,
+        isRegulatedArea: true,
+        zongbuExcluded: false,
+        ownershipSharePct: 100,
+        status: 'holding',
+      },
+      {
+        caseId: 'm2',
+        caseNumber: '2',
+        title: '송파 임대주택 1',
+        address: '서울특별시 송파구',
+        kind: 'housing',
+        acquisitionPrice: 1_100_000_000,
+        officialPrice: 800_000_000,
+        isEstimatedOfficialPrice: false,
+        exclusiveAreaSqm: 74,
+        isRegulatedArea: true,
+        zongbuExcluded: false,
+        ownershipSharePct: 100,
+        status: 'holding',
+      },
+      {
+        caseId: 'm3',
+        caseNumber: '3',
+        title: '용산 임대주택 2',
+        address: '서울특별시 용산구',
+        kind: 'housing',
+        acquisitionPrice: 950_000_000,
+        officialPrice: 700_000_000,
+        isEstimatedOfficialPrice: false,
+        exclusiveAreaSqm: 59,
+        isRegulatedArea: true,
+        zongbuExcluded: false,
+        ownershipSharePct: 100,
+        status: 'holding',
+      },
+    ];
+
+    // A. 합산배제 미적용 3주택 (총 공시가 24억, 과표 9억 -> 종부세 + 20% 농특세 발생 + 250만 초과 분납 가능)
+    const zbAll = calculateComprehensiveTaxPortfolio(threeHomes, {
+      isCorporate: false,
+      isSingleHouseholdOneHouse: false,
+      ownerAge: 50,
+      holdingYears: 4,
+      housingFairMarketRatio: 0.6,
+      extraOwnedHousingCount: 0,
+      extraHousingOfficialPrice: 0,
+    });
+    expect(zbAll.taxableHousingCount).toBe(3);
+    expect(zbAll.housingTaxBase).toBe(900_000_000); // (24억 - 9억) * 60% = 9억
+    expect(zbAll.isTaxable).toBe(true);
+    expect(zbAll.totalZongbuDue).toBeGreaterThan(2_500_000);
+    expect(zbAll.canInstallment).toBe(true);
+
+    // B. 임대등록 2채 합산배제 적용 -> 과세 대상 1주택(9억)만 남아 종부세 0원!
+    const withExcl = threeHomes.map((h, i) => (i > 0 ? { ...h, zongbuExcluded: true } : h));
+    const zbExcl = calculateComprehensiveTaxPortfolio(withExcl, {
+      isCorporate: false,
+      isSingleHouseholdOneHouse: true,
+      ownerAge: 50,
+      holdingYears: 4,
+      housingFairMarketRatio: 0.6,
+      extraOwnedHousingCount: 0,
+      extraHousingOfficialPrice: 0,
+    });
+    expect(zbExcl.taxableHousingCount).toBe(1);
+    expect(zbExcl.excludedHousingCount).toBe(2);
+    expect(zbExcl.totalZongbuDue).toBe(0);
+
+    // C. 조정대상지역 2주택 보유자가 105㎡(85㎡ 초과) 3번째 주택(10억) 취득 -> 취득세 12% + 교육세 0.4% + 농특세 1.0% = 13.4%
+    const acq3rd = calculateAcquisitionTax({
+      propertyKind: 'housing',
+      acquisitionPrice: 1_000_000_000,
+      exclusiveAreaSqm: 105,
+      isCorporate: false,
+      ownedHousingCountBefore: 2,
+      isRegulatedArea: true,
+      isLowPriceUnder100M: false,
+      ownershipSharePct: 100,
+    });
+    expect(acq3rd.baseTaxRate).toBe(0.12);
+    expect(acq3rd.ruralSpecialTaxRate).toBe(0.01);
+    expect(acq3rd.totalTax).toBe(134_000_000); // 13.4% 정확히 1억 3,400만 원
+  });
 });

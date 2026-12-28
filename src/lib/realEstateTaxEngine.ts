@@ -306,7 +306,7 @@ export function evaluateJuneFirstHoldings(
           Number(acqDate.slice(0, 4)) + (acqDate.slice(5, 10) > '06-01' ? 1 : 0);
         juneFirstBadgeLabel = '6.2 이후 취득 (올해 비과세)';
         juneFirstReason = `${acqDate} 취득(잔금) → ${taxYear}.06.01 이후 취득으로 ${taxYear}년 비과세 (${nextTaxYear}년부터 과세)`;
-      } else if (c.status === 'sold') {
+      } else if (c.status === 'sold' || Boolean(soldDate)) {
         if (soldDate && soldDate > cutoffDate) {
           juneFirstStatus = 'taxable_sold_after';
           isTaxableOnJuneFirst = true;
@@ -315,8 +315,11 @@ export function evaluateJuneFirstHoldings(
         } else if (soldDate && soldDate <= cutoffDate) {
           juneFirstStatus = 'exempt_sold_before';
           isTaxableOnJuneFirst = false;
-          juneFirstBadgeLabel = '6.1 이전 매도 (비과세)';
-          juneFirstReason = `${soldDate} 매도 완료 (${taxYear}.06.01 이전 매도) → ${taxYear}년 비과세 (매수인 부담)`;
+          const isExactCutoff = soldDate === cutoffDate;
+          juneFirstBadgeLabel = isExactCutoff ? '6.1 당일 매도 (비과세)' : '6.1 이전 매도 (비과세)';
+          juneFirstReason = isExactCutoff
+            ? `${soldDate} 잔금 매도(과세기준일 당일 매수인 귀속) → ${taxYear}년 비과세 (매수인 부담)`
+            : `${soldDate} 매도 완료 (${taxYear}.06.01 이전 매도) → ${taxYear}년 비과세 (매수인 부담)`;
         } else {
           juneFirstStatus = 'exempt_sold_before';
           isTaxableOnJuneFirst = false;
