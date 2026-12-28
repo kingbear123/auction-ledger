@@ -2170,7 +2170,26 @@ export function App() {
     <div className="app-shell">
       {/* Desktop Sidebar */}
       <aside className="sidebar no-print" aria-label="주 메뉴">
-        <div className="brand">
+        <button
+          type="button"
+          className="brand"
+          title="부동산 장부 홈(물건 선택)으로 이동"
+          aria-label="부동산 장부 홈으로 이동"
+          onClick={() => {
+            setActiveTab('cases');
+            setSelectedCaseId(null);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          style={{
+            width: '100%',
+            background: 'transparent',
+            border: 'none',
+            padding: '4px 6px',
+            borderRadius: 'var(--radius-md)',
+            textAlign: 'left',
+            cursor: 'pointer',
+          }}
+        >
           <img
             src="/icons/icon-192.png"
             alt="부동산 장부"
@@ -2186,7 +2205,7 @@ export function App() {
             <div className="brand-title">부동산 장부</div>
             <div className="brand-sub">셀프 기장 · 홈택스 신고</div>
           </div>
-        </div>
+        </button>
 
         {/* Active Business Workspace Switcher */}
         {activeBusiness && (
@@ -2481,6 +2500,60 @@ export function App() {
                 <X size={15} />
               </button>
             </div>
+          )}
+
+          {/* First-priority User Guide Quick Access Card at the very top of Home */}
+          {activeTab === 'cases' && !selectedCase && (
+            <section
+              className="card no-print"
+              style={{
+                background: 'linear-gradient(135deg, #FDF4FF 0%, #FFFFFF 58%, #ECFEFF 100%)',
+                border: '1.5px solid #F0ABFC',
+                padding: '14px 18px',
+                marginBottom: 14,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 220 }}>
+                <div
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 12,
+                    background: 'var(--primary-soft)',
+                    color: 'var(--primary)',
+                    display: 'grid',
+                    placeItems: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <BookOpen size={20} />
+                </div>
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: 14.5, color: '#86198F', marginBottom: 2 }}>
+                    처음이신가요? 누구나 쉽고 정확하게 쓰는 상세 사용 설명서
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    물건 등록 · 은행/카드 거래내역 자동기장 · 모바일 영수증 QR · 보유세 계산 · 국세청 원본 PDF 출력까지 5단계로 안내합니다.
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setActiveTab('guide');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+              >
+                <BookOpen size={14} />
+                사용 설명서 먼저 보기
+              </button>
+            </section>
           )}
 
           {/* Double-Entry Obligation Alert when over threshold or corporate */}

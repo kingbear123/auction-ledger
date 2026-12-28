@@ -173,19 +173,35 @@ export const UserGuidePage: React.FC<UserGuidePageProps> = ({
             borderBottom: '1px solid var(--border-hairline)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button
+            type="button"
+            onClick={onBackToApp}
+            aria-label="부동산 장부 홈으로 이동"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              background: 'transparent',
+              border: 'none',
+              padding: 0,
+              textAlign: 'left',
+              cursor: onBackToApp ? 'pointer' : 'default',
+            }}
+          >
             <img
               src="/icons/icon-192.png"
               alt="부동산 장부"
               style={{ width: 38, height: 38, borderRadius: 10 }}
             />
             <div>
-              <div style={{ fontWeight: 800, fontSize: 18 }}>부동산 장부 · 공식 사용 설명서</div>
+              <div style={{ fontWeight: 800, fontSize: 18, color: 'var(--text-primary)' }}>
+                부동산 장부 · 공식 사용 설명서
+              </div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                 누구나 쉽고 정확하게 쓰는 부동산 사업자 셀프 세무기장 가이드
               </div>
             </div>
-          </div>
+          </button>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {onBackToApp && (
               <button type="button" className="btn btn-secondary btn-sm" onClick={onBackToApp}>

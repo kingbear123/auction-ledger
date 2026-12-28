@@ -31,7 +31,19 @@ export const LandingView: React.FC<LandingViewProps> = ({
     <div className="landing-shell">
       {/* Top Navigation Bar */}
       <header className="landing-header">
-        <div className="landing-brand">
+        <button
+          type="button"
+          className="landing-brand"
+          style={{
+            background: 'transparent',
+            border: 'none',
+            padding: 0,
+            textAlign: 'left',
+            cursor: 'pointer',
+          }}
+          aria-label="부동산 장부 홈으로 이동"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+        >
           <img
             src="/icons/icon-192.png"
             alt="부동산 장부 앱 아이콘"
@@ -45,12 +57,12 @@ export const LandingView: React.FC<LandingViewProps> = ({
               부동산 사업자 셀프 세무기장 · 원본 신고
             </div>
           </div>
-        </div>
+        </button>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           {onOpenGuide && (
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-secondary btn-sm"
               onClick={onOpenGuide}
             >
               <BookOpen size={14} />
@@ -71,6 +83,53 @@ export const LandingView: React.FC<LandingViewProps> = ({
 
       {/* Hero Section */}
       <main className="landing-main">
+        {/* First-priority User Guide Quick Access Strip on Home */}
+        {onOpenGuide && (
+          <section
+            style={{
+              maxWidth: 920,
+              margin: '0 auto 20px',
+              padding: '12px 18px',
+              borderRadius: 'var(--radius-lg)',
+              background: 'linear-gradient(135deg, #FDF4FF 0%, #FFFFFF 60%, #ECFEFF 100%)',
+              border: '1.5px solid #F0ABFC',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+              boxShadow: 'var(--shadow-subtle)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 220, flex: 1 }}>
+              <div
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  background: 'var(--primary-soft)',
+                  color: 'var(--primary)',
+                  display: 'grid',
+                  placeItems: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <BookOpen size={18} />
+              </div>
+              <div style={{ fontSize: 13.5, lineHeight: 1.45 }}>
+                <strong style={{ color: '#86198F' }}>처음이신가요? 5분 만에 끝내는 상세 사용 설명서</strong>
+                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                  물건 등록 · 은행/카드 파일 자동기장 · 모바일 영수증 QR · 국세청 원본 PDF 출력까지 순서대로 안내합니다.
+                </div>
+              </div>
+            </div>
+            <button type="button" className="btn btn-primary btn-sm" onClick={onOpenGuide}>
+              <BookOpen size={14} />
+              사용 설명서 먼저 보기
+            </button>
+          </section>
+        )}
+
         <section className="landing-hero">
           <div className="landing-badge-row">
             <span className="tag tag-cyan">
@@ -95,6 +154,16 @@ export const LandingView: React.FC<LandingViewProps> = ({
           </p>
 
           <div className="landing-cta-row">
+            {onOpenGuide && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-lg"
+                onClick={onOpenGuide}
+              >
+                <BookOpen size={18} />
+                사용 설명서 보기
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-primary btn-lg"
