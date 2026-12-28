@@ -1,6 +1,12 @@
-import type { AuctionCase, UserProfile } from '../types/domain';
+import type { AuctionCase, LedgerEntry, UserProfile } from '../types/domain';
 
 export type RealEstateTaxKind = 'housing' | 'commercial_officetel' | 'land_separate' | 'land_general' | 'farmland';
+
+export type JuneFirstTaxStatus =
+  | 'taxable_holding'
+  | 'taxable_sold_after'
+  | 'exempt_acquired_after'
+  | 'exempt_sold_before';
 
 export interface HeldPropertyTaxItem {
   caseId: string;
@@ -17,7 +23,17 @@ export interface HeldPropertyTaxItem {
   /** 공동명의 내 지분율 (1~100%, 기본 100%) */
   ownershipSharePct: number;
   acquisitionDate?: string;
+  soldDate?: string;
   status: AuctionCase['status'];
+}
+
+export interface JuneFirstEvaluatedHolding extends HeldPropertyTaxItem {
+  taxYear: number;
+  cutoffDate: string;
+  juneFirstStatus: JuneFirstTaxStatus;
+  isTaxableOnJuneFirst: boolean;
+  juneFirstBadgeLabel: string;
+  juneFirstReason: string;
 }
 
 export interface AcquisitionTaxInput {
@@ -204,36 +220,119 @@ function clampSharePct(raw?: number): number {
   return Math.min(100, Math.max(1, Math.round(n * 100) / 100));
 }
 
+function mapCaseToTaxItem(c: AuctionCase, soldDate?: string): HeldPropertyTaxItem {
+  const kind = inferRealEstateTaxKind(c);
+  const acqPrice = Math.max(0, Number(c.winningBidAmount || c.metadata?.appraisalAmount || 0));
+  const explicitOfficial = Number(c.metadata?.officialPrice || 0);
+  const officialPrice = explicitOfficial > 0 ? Math.round(explicitOfficial) : Math.round(acqPrice * 0.7);
+  const address = c.metadata?.address || '';
+  const inferredRegulated =
+    typeof c.metadata?.isRegulatedArea === 'boolean'
+      ? c.metadata.isRegulatedArea
+      : REGULATED_KEYWORDS.some((kw) => address.includes(kw));
+
+  return {
+    caseId: c.id,
+    caseNumber: c.caseNumber,
+    title: c.title,
+    address,
+    kind,
+    acquisitionPrice: acqPrice,
+    officialPrice,
+    isEstimatedOfficialPrice: explicitOfficial <= 0,
+    exclusiveAreaSqm: Number(c.metadata?.exclusiveAreaSqm || 84),
+    isRegulatedArea: inferredRegulated,
+    zongbuExcluded: Boolean(c.metadata?.zongbuExcluded),
+    ownershipSharePct: clampSharePct(c.metadata?.ownershipSharePct),
+    acquisitionDate: c.balanceDueDate || c.bidDate || undefined,
+    soldDate,
+    status: c.status,
+  };
+}
+
 /** Extract active (non-sold) real-estate holdings from registered cases */
 export function buildHeldRealEstatePortfolio(cases: AuctionCase[]): HeldPropertyTaxItem[] {
   return cases
     .filter((c) => c.assetType === 'real_estate' && c.status !== 'sold')
+    .map((c) => mapCaseToTaxItem(c));
+}
+
+/**
+ * Evaluate ALL registered real-estate cases against the statutory June 1 (6월 1일)
+ * Property Tax & Comprehensive Real Estate Tax ownership cutoff date
+ * (지방세법 제114조 · 종합부동산세법 제3조).
+ *
+ * - 취득일(잔금일) > 기준연도-06-01 -> 올해 비과세 (다음 해 6월 1일부터 과세)
+ * - 매도완료 & 매도잔금일 > 기준연도-06-01 -> 6월 1일 당시 보유분이므로 올해 과세 대상!
+ * - 매도완료 & 매도잔금일 <= 기준연도-06-01 -> 올해 비과세 (매수인 부담)
+ * - 미매도 & 취득일 <= 기준연도-06-01 -> 올해 과세 대상
+ */
+export function evaluateJuneFirstHoldings(
+  cases: AuctionCase[],
+  entries: LedgerEntry[] = [],
+  taxYear: number = new Date().getFullYear()
+): JuneFirstEvaluatedHolding[] {
+  const cutoffDate = `${taxYear}-06-01`;
+
+  // Extract latest disposal (매도잔금) date per case from ledger entries
+  const soldDateByCase = new Map<string, string>();
+  for (const e of entries) {
+    if (e.auctionCategory === '매도대금(양도/매각)' && e.transactionDate) {
+      const prev = soldDateByCase.get(e.caseId);
+      if (!prev || e.transactionDate > prev) {
+        soldDateByCase.set(e.caseId, e.transactionDate);
+      }
+    }
+  }
+
+  return cases
+    .filter((c) => c.assetType === 'real_estate')
     .map((c) => {
-      const kind = inferRealEstateTaxKind(c);
-      const acqPrice = Math.max(0, Number(c.winningBidAmount || c.metadata?.appraisalAmount || 0));
-      const explicitOfficial = Number(c.metadata?.officialPrice || 0);
-      const officialPrice = explicitOfficial > 0 ? Math.round(explicitOfficial) : Math.round(acqPrice * 0.7);
-      const address = c.metadata?.address || '';
-      const inferredRegulated =
-        typeof c.metadata?.isRegulatedArea === 'boolean'
-          ? c.metadata.isRegulatedArea
-          : REGULATED_KEYWORDS.some((kw) => address.includes(kw));
+      const soldDate = soldDateByCase.get(c.id);
+      const base = mapCaseToTaxItem(c, soldDate);
+      const acqDate = base.acquisitionDate || '';
+
+      let juneFirstStatus: JuneFirstTaxStatus = 'taxable_holding';
+      let isTaxableOnJuneFirst = true;
+      let juneFirstBadgeLabel = '6.1 보유 (과세)';
+      let juneFirstReason = acqDate
+        ? `${acqDate} 취득 · ${taxYear}년 6월 1일 보유 중 → ${taxYear}년 과세 대상`
+        : `${taxYear}년 6월 1일 보유 중 → ${taxYear}년 과세 대상`;
+
+      if (acqDate && acqDate > cutoffDate) {
+        juneFirstStatus = 'exempt_acquired_after';
+        isTaxableOnJuneFirst = false;
+        const nextTaxYear =
+          Number(acqDate.slice(0, 4)) + (acqDate.slice(5, 10) > '06-01' ? 1 : 0);
+        juneFirstBadgeLabel = '6.2 이후 취득 (올해 비과세)';
+        juneFirstReason = `${acqDate} 취득(잔금) → ${taxYear}.06.01 이후 취득으로 ${taxYear}년 비과세 (${nextTaxYear}년부터 과세)`;
+      } else if (c.status === 'sold') {
+        if (soldDate && soldDate > cutoffDate) {
+          juneFirstStatus = 'taxable_sold_after';
+          isTaxableOnJuneFirst = true;
+          juneFirstBadgeLabel = '6.1 이후 매도 (올해 과세)';
+          juneFirstReason = `${soldDate} 매도 완료 — ${taxYear}.06.01 당시 소유자이므로 ${taxYear}년 재산세·종부세는 본인 부담`;
+        } else if (soldDate && soldDate <= cutoffDate) {
+          juneFirstStatus = 'exempt_sold_before';
+          isTaxableOnJuneFirst = false;
+          juneFirstBadgeLabel = '6.1 이전 매도 (비과세)';
+          juneFirstReason = `${soldDate} 매도 완료 (${taxYear}.06.01 이전 매도) → ${taxYear}년 비과세 (매수인 부담)`;
+        } else {
+          juneFirstStatus = 'exempt_sold_before';
+          isTaxableOnJuneFirst = false;
+          juneFirstBadgeLabel = '매도 완료 (기본 제외)';
+          juneFirstReason = `매도 완료 물건 (매도잔금일 장부 미기재 — 6월 2일 이후 매도라면 체크해 과세에 포함하세요)`;
+        }
+      }
 
       return {
-        caseId: c.id,
-        caseNumber: c.caseNumber,
-        title: c.title,
-        address,
-        kind,
-        acquisitionPrice: acqPrice,
-        officialPrice,
-        isEstimatedOfficialPrice: explicitOfficial <= 0,
-        exclusiveAreaSqm: Number(c.metadata?.exclusiveAreaSqm || 84),
-        isRegulatedArea: inferredRegulated,
-        zongbuExcluded: Boolean(c.metadata?.zongbuExcluded),
-        ownershipSharePct: clampSharePct(c.metadata?.ownershipSharePct),
-        acquisitionDate: c.balanceDueDate || c.bidDate || undefined,
-        status: c.status,
+        ...base,
+        taxYear,
+        cutoffDate,
+        juneFirstStatus,
+        isTaxableOnJuneFirst,
+        juneFirstBadgeLabel,
+        juneFirstReason,
       };
     });
 }

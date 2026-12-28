@@ -14,7 +14,7 @@ import {
   Landmark,
   Save,
 } from 'lucide-react';
-import type { AuctionCase, UserProfile } from '../types/domain';
+import type { AuctionCase, LedgerEntry, UserProfile } from '../types/domain';
 import { formatKRW, todayISO } from '../lib/taxBookkeepingEngine';
 import {
   buildHeldRealEstatePortfolio,
@@ -22,13 +22,16 @@ import {
   calculateAcquisitionTax,
   calculateComprehensiveTaxPortfolio,
   calculatePropertyTaxPortfolio,
+  evaluateJuneFirstHoldings,
   generateTaxAlertsIcs,
   REAL_ESTATE_TAX_KIND_LABELS,
+  type JuneFirstTaxStatus,
   type RealEstateTaxKind,
 } from '../lib/realEstateTaxEngine';
 
 interface PropertyTaxViewProps {
   cases: AuctionCase[];
+  entries?: LedgerEntry[];
   profile: UserProfile | null;
   onUpdateCaseTaxMeta?: (
     caseId: string,
@@ -45,6 +48,20 @@ type SubTab = 'alerts' | 'acquisition' | 'property' | 'zongbu';
 
 const REALTY_PRICE_URL = 'https://www.realtyprice.kr/';
 
+function juneFirstTagClass(status: JuneFirstTaxStatus): string {
+  switch (status) {
+    case 'taxable_holding':
+      return 'tag-green';
+    case 'taxable_sold_after':
+      return 'tag-amber';
+    case 'exempt_acquired_after':
+      return 'tag-cyan';
+    case 'exempt_sold_before':
+    default:
+      return 'tag-neutral';
+  }
+}
+
 function parseWonInput(raw: string): number {
   const digits = raw.replace(/[^\d]/g, '');
   return digits ? Number(digits) : 0;
@@ -52,17 +69,21 @@ function parseWonInput(raw: string): number {
 
 export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
   cases,
+  entries = [],
   profile,
   onUpdateCaseTaxMeta,
 }) => {
+  const currentYear = new Date().getFullYear();
+  const [taxYear, setTaxYear] = useState<number>(currentYear);
   const [subTab, setSubTab] = useState<SubTab>('alerts');
   const isCorporate =
     profile?.businessType === 'corporate' || profile?.businessType === 'corporate_exempt';
 
-  // Local inline overrides for 공시가격 / 합산배제 / 공동명의 지분율
+  // Local inline overrides for 공시가격 / 합산배제 / 공동명의 지분율 / 6.1 포함 시뮬레이션
   const [officialPriceDrafts, setOfficialPriceDrafts] = useState<Record<string, number>>({});
   const [zongbuExcludedDrafts, setZongbuExcludedDrafts] = useState<Record<string, boolean>>({});
   const [sharePctDrafts, setSharePctDrafts] = useState<Record<string, number>>({});
+  const [includeOverrides, setIncludeOverrides] = useState<Record<string, boolean>>({});
   const [savingCaseId, setSavingCaseId] = useState<string | null>(null);
   const [savedCaseId, setSavedCaseId] = useState<string | null>(null);
 
@@ -72,11 +93,10 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
   );
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
 
-  // Build active held real-estate portfolio merged with live drafts
-  const baseHoldings = useMemo(() => buildHeldRealEstatePortfolio(cases), [cases]);
-  const holdings = useMemo(
+  // Evaluate ALL real-estate assets against statutory June 1 cutoff date of taxYear
+  const evaluatedHoldings = useMemo(
     () =>
-      baseHoldings.map((h) => {
+      evaluateJuneFirstHoldings(cases, entries, taxYear).map((h) => {
         const draftPrice = officialPriceDrafts[h.caseId];
         const draftExcl = zongbuExcludedDrafts[h.caseId];
         const draftShare = sharePctDrafts[h.caseId];
@@ -89,17 +109,46 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
           ownershipSharePct: typeof draftShare === 'number' ? draftShare : h.ownershipSharePct,
         };
       }),
-    [baseHoldings, officialPriceDrafts, zongbuExcludedDrafts, sharePctDrafts]
+    [cases, entries, taxYear, officialPriceDrafts, zongbuExcludedDrafts, sharePctDrafts]
   );
 
+  // Active taxable portfolio for Property Tax & Comprehensive Tax (June 1 rule + user simulation toggles)
+  const holdings = useMemo(
+    () =>
+      evaluatedHoldings.filter((h) =>
+        typeof includeOverrides[h.caseId] === 'boolean'
+          ? includeOverrides[h.caseId]
+          : h.isTaxableOnJuneFirst
+      ),
+    [evaluatedHoldings, includeOverrides]
+  );
+
+  const excludedHoldings = useMemo(
+    () =>
+      evaluatedHoldings.filter((h) =>
+        !(typeof includeOverrides[h.caseId] === 'boolean'
+          ? includeOverrides[h.caseId]
+          : h.isTaxableOnJuneFirst)
+      ),
+    [evaluatedHoldings, includeOverrides]
+  );
+
+  const hasSimulationOverrides = Object.keys(includeOverrides).length > 0;
+
+  // Acquisition tax housing count is based on CURRENT non-sold owned housing (not June 1 next year)
   const heldHousingCount = useMemo(
-    () => holdings.filter((h) => h.kind === 'housing').length,
-    [holdings]
+    () => buildHeldRealEstatePortfolio(cases).filter((h) => h.kind === 'housing').length,
+    [cases]
+  );
+
+  const juneFirstEvalMap = useMemo(
+    () => new Map(evaluatedHoldings.map((h) => [h.caseId, h])),
+    [evaluatedHoldings]
   );
 
   // Shared portfolio options for Property Tax & Comprehensive Real Estate Tax
   const [isSingleHouseholdOneHouse, setIsSingleHouseholdOneHouse] = useState<boolean>(
-    () => !isCorporate && heldHousingCount === 1
+    () => !isCorporate && holdings.filter((h) => h.kind === 'housing').length === 1
   );
   const [includeUrbanAreaTax, setIncludeUrbanAreaTax] = useState<boolean>(true);
   const [ownerAge, setOwnerAge] = useState<number>(45);
@@ -204,7 +253,7 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
 
   const handleSaveHoldingMeta = async (caseId: string) => {
     if (!onUpdateCaseTaxMeta) return;
-    const h = holdings.find((item) => item.caseId === caseId);
+    const h = evaluatedHoldings.find((item) => item.caseId === caseId);
     if (!h) return;
     setSavingCaseId(caseId);
     try {
@@ -260,7 +309,7 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
     }
   };
 
-  const applyCaseToAcqCalculator = (h: (typeof holdings)[number]) => {
+  const applyCaseToAcqCalculator = (h: (typeof evaluatedHoldings)[number]) => {
     setAcqKind(h.kind);
     setAcqPrice(h.acquisitionPrice || h.officialPrice);
     setAcqAreaSqm(h.exclusiveAreaSqm || 84);
@@ -282,8 +331,9 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
             </h2>
             <p className="card-subtitle">
               현재 사업자(<strong>{profile?.businessName || '미설정'}</strong> ·{' '}
-              {isCorporate ? '법인사업자' : '개인/개인사업자'})의 보유(미매도) 부동산{' '}
-              <strong>{holdings.length}건</strong>을 자동 연동해 2026년 지방세법·종부세법(공동명의 지분율 포함)으로 계산합니다.
+              {isCorporate ? '법인사업자' : '개인/개인사업자'})의 전체 부동산 {evaluatedHoldings.length}건 중{' '}
+              <strong>{taxYear}년 6월 1일 과세 대상 {holdings.length}건</strong>
+              {excludedHoldings.length > 0 ? ` (비과세·제외 ${excludedHoldings.length}건)` : ''}을 자동 판정해 계산합니다.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -313,6 +363,55 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
               {notifStatus === 'granted' ? <BellRing size={15} /> : <Bell size={15} />}
               {notifStatus === 'granted' ? '브라우저 알림 켜짐' : '브라우저 알림 켜기'}
             </button>
+          </div>
+        </div>
+
+        {/* Statutory June 1 Ownership Cutoff Selector Bar */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            padding: '10px 14px',
+            marginBottom: 14,
+            borderRadius: 12,
+            background: '#F0F9FF',
+            border: '1px solid #BAE6FD',
+            fontSize: 12.5,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong style={{ color: '#0369A1' }}>과세기준일 선택:</strong>
+            {[currentYear, currentYear + 1].map((yr) => (
+              <button
+                key={yr}
+                type="button"
+                className={`chip-btn ${taxYear === yr ? 'selected' : ''}`}
+                style={{ height: 30, fontSize: 12, padding: '0 12px' }}
+                onClick={() => {
+                  setTaxYear(yr);
+                  setIncludeOverrides({});
+                }}
+              >
+                {yr}년 6월 1일 기준 ({yr === currentYear ? '올해' : '내년 예상'})
+              </button>
+            ))}
+            {hasSimulationOverrides && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
+                onClick={() => setIncludeOverrides({})}
+              >
+                6.1 자동판정 초기화
+              </button>
+            )}
+          </div>
+          <div style={{ color: '#0C4A6E', lineHeight: 1.45 }}>
+            <Info size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
+            <strong>재산세(7·9월 분할납부)·종부세(12월)</strong> 모두 <strong>매년 6월 1일 소유자</strong> 기준 · 6.1 이후 매도분은 올해 과세, 6.2 이후 취득분은 내년부터 과세
           </div>
         </div>
 
@@ -816,9 +915,9 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
         <div className="card">
           <div className="card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
             <div>
-              <h3 className="card-title">2. 보유부동산 재산세 계산 (2026년 6월 1일 과세기준일)</h3>
+              <h3 className="card-title">2. 보유부동산 재산세 계산 ({taxYear}년 6월 1일 과세기준일 · 7월/9월 분할납부)</h3>
               <p className="card-subtitle">
-                보유 물건별 공시가격(시가표준액)을 입력하면 2026년 공정시장가액비율(주택 60% / 1세대1주택 43~45% / 건축물·토지 70%)을 적용해 7월·9월 고지 예상액을 계산합니다.
+                {taxYear}년 6월 1일 당시 소유 물건을 자동 선별합니다. 체크박스로 물건을 넣거나 빼며 &ldquo;6월 1일 전 매도 / 6월 2일 이후 취득&rdquo; 절세 시뮬레이션도 바로 해볼 수 있습니다.
               </p>
             </div>
           </div>
@@ -867,17 +966,18 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
             </a>
           </div>
 
-          {holdings.length === 0 ? (
+          {evaluatedHoldings.length === 0 ? (
             <div className="empty-state">
               <h3>계산할 보유 부동산이 없습니다</h3>
-              <p>물건선택 탭에서 보유 중인 부동산을 등록해 주세요.</p>
+              <p>물건선택 탭에서 부동산을 등록해 주세요.</p>
             </div>
           ) : (
             <div className="table-wrap">
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>보유 물건</th>
+                    <th style={{ width: 44, textAlign: 'center' }}>포함</th>
+                    <th>부동산 물건 · {taxYear}.06.01 판정</th>
                     <th>공시가격 (원)</th>
                     <th>내 지분율 (%)</th>
                     <th style={{ textAlign: 'right' }}>과세표준(지분)</th>
@@ -889,106 +989,168 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {propertyTaxSummary.rows.map((row) => (
-                    <tr key={row.caseId}>
-                      <td>
-                        <div style={{ fontWeight: 700 }}>{row.title}</div>
-                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                          {REAL_ESTATE_TAX_KIND_LABELS[row.kind].split(' ')[0]} · 공정비율 {Math.round(row.fairMarketRatio * 100)}%
-                          {row.isOneHouseSpecial && ' · 1주택 특례'}
-                          {row.isJulyLumpSum && ' · 7월 일시납'}
-                        </div>
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {propertyTaxSummary.rows.map((row) => {
+                    const evalInfo = juneFirstEvalMap.get(row.caseId);
+                    return (
+                      <tr key={row.caseId}>
+                        <td style={{ textAlign: 'center' }}>
                           <input
-                            type="text"
-                            inputMode="numeric"
-                            className="input tabular"
-                            style={{ width: 132, height: 32, fontSize: 13, padding: '0 8px' }}
-                            value={row.officialPrice.toLocaleString('ko-KR')}
-                            aria-label={`${row.title} 공시가격`}
+                            type="checkbox"
+                            checked
+                            aria-label={`${row.title} ${taxYear}년 과세 포함`}
                             onChange={(e) =>
-                              setOfficialPriceDrafts((prev) => ({
+                              setIncludeOverrides((prev) => ({
                                 ...prev,
-                                [row.caseId]: parseWonInput(e.target.value),
+                                [row.caseId]: e.target.checked,
                               }))
                             }
                           />
-                          {onUpdateCaseTaxMeta && (
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 700 }}>{row.title}</div>
+                          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center', marginTop: 3 }}>
+                            {evalInfo && (
+                              <span
+                                className={`tag ${juneFirstTagClass(evalInfo.juneFirstStatus)}`}
+                                style={{ fontSize: 10.5 }}
+                                title={evalInfo.juneFirstReason}
+                              >
+                                {evalInfo.juneFirstBadgeLabel}
+                              </span>
+                            )}
+                            <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                              {REAL_ESTATE_TAX_KIND_LABELS[row.kind].split(' ')[0]} · 공정비율 {Math.round(row.fairMarketRatio * 100)}%
+                              {row.isOneHouseSpecial && ' · 1주택 특례'}
+                              {row.isJulyLumpSum && ' · 7월 일시납'}
+                            </span>
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              className="input tabular"
+                              style={{ width: 132, height: 32, fontSize: 13, padding: '0 8px' }}
+                              value={row.officialPrice.toLocaleString('ko-KR')}
+                              aria-label={`${row.title} 공시가격`}
+                              onChange={(e) =>
+                                setOfficialPriceDrafts((prev) => ({
+                                  ...prev,
+                                  [row.caseId]: parseWonInput(e.target.value),
+                                }))
+                              }
+                            />
+                            {onUpdateCaseTaxMeta && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ height: 32, padding: '0 8px' }}
+                                disabled={savingCaseId === row.caseId}
+                                onClick={() => void handleSaveHoldingMeta(row.caseId)}
+                                title="공시가격·지분율 저장"
+                              >
+                                {savedCaseId === row.caseId ? <Check size={13} /> : <Save size={13} />}
+                              </button>
+                            )}
+                          </div>
+                          {row.isEstimatedOfficialPrice && (
+                            <div style={{ fontSize: 11, color: '#B45309', marginTop: 2 }}>
+                              ※ 취득가 70% 추정 (실제 공시가격 입력 권장)
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <input
+                              type="number"
+                              min={1}
+                              max={100}
+                              className="input tabular"
+                              style={{ width: 62, height: 32, fontSize: 13, padding: '0 6px' }}
+                              value={row.ownershipSharePct}
+                              aria-label={`${row.title} 지분율`}
+                              onChange={(e) =>
+                                setSharePctDrafts((prev) => ({
+                                  ...prev,
+                                  [row.caseId]: Math.min(100, Math.max(1, Number(e.target.value) || 100)),
+                                }))
+                              }
+                            />
                             <button
                               type="button"
-                              className="btn btn-secondary btn-sm"
-                              style={{ height: 32, padding: '0 8px' }}
-                              disabled={savingCaseId === row.caseId}
-                              onClick={() => void handleSaveHoldingMeta(row.caseId)}
-                              title="공시가격·지분율 저장"
+                              className="btn btn-ghost btn-sm"
+                              style={{ height: 28, padding: '0 6px', fontSize: 11 }}
+                              onClick={() =>
+                                setSharePctDrafts((prev) => ({
+                                  ...prev,
+                                  [row.caseId]: row.ownershipSharePct === 50 ? 100 : 50,
+                                }))
+                              }
                             >
-                              {savedCaseId === row.caseId ? <Check size={13} /> : <Save size={13} />}
+                              {row.ownershipSharePct === 50 ? '100%' : '50:50'}
                             </button>
+                          </div>
+                          {row.ownershipSharePct < 100 && (
+                            <div style={{ fontSize: 11, color: '#7C3AED', marginTop: 2 }}>
+                              내 지분 {formatKRW(row.myOfficialPriceShare)}
+                            </div>
                           )}
+                        </td>
+                        <td className="tabular" style={{ textAlign: 'right' }}>{formatKRW(row.taxBase)}</td>
+                        <td className="tabular" style={{ textAlign: 'right' }}>{formatKRW(row.basePropertyTax)}</td>
+                        <td className="tabular" style={{ textAlign: 'right' }}>
+                          {formatKRW(row.urbanAreaTax + row.localEducationTax)}
+                        </td>
+                        <td className="tabular" style={{ textAlign: 'right', fontWeight: 700, color: '#0369A1' }}>
+                          {formatKRW(row.julyDue)}
+                        </td>
+                        <td className="tabular" style={{ textAlign: 'right', fontWeight: 700, color: '#0F766E' }}>
+                          {formatKRW(row.septemberDue)}
+                        </td>
+                        <td className="tabular" style={{ textAlign: 'right', fontWeight: 800 }}>
+                          {formatKRW(row.totalPropertyTax)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+
+                  {/* Non-taxable / Excluded by June 1 Cutoff (available for 1-click simulation) */}
+                  {excludedHoldings.map((ex) => (
+                    <tr key={ex.caseId} style={{ opacity: 0.62, background: '#FAFAFA' }}>
+                      <td style={{ textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={false}
+                          aria-label={`${ex.title} ${taxYear}년 시뮬레이션 포함`}
+                          onChange={(e) =>
+                            setIncludeOverrides((prev) => ({
+                              ...prev,
+                              [ex.caseId]: e.target.checked,
+                            }))
+                          }
+                        />
+                      </td>
+                      <td colSpan={3}>
+                        <div style={{ fontWeight: 700 }}>{ex.title}</div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 3 }}>
+                          <span className={`tag ${juneFirstTagClass(ex.juneFirstStatus)}`} style={{ fontSize: 10.5 }}>
+                            {ex.juneFirstBadgeLabel}
+                          </span>
+                          <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                            {ex.juneFirstReason}
+                          </span>
                         </div>
-                        {row.isEstimatedOfficialPrice && (
-                          <div style={{ fontSize: 11, color: '#B45309', marginTop: 2 }}>
-                            ※ 취득가 70% 추정 (실제 공시가격 입력 권장)
-                          </div>
-                        )}
                       </td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <input
-                            type="number"
-                            min={1}
-                            max={100}
-                            className="input tabular"
-                            style={{ width: 62, height: 32, fontSize: 13, padding: '0 6px' }}
-                            value={row.ownershipSharePct}
-                            aria-label={`${row.title} 지분율`}
-                            onChange={(e) =>
-                              setSharePctDrafts((prev) => ({
-                                ...prev,
-                                [row.caseId]: Math.min(100, Math.max(1, Number(e.target.value) || 100)),
-                              }))
-                            }
-                          />
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            style={{ height: 28, padding: '0 6px', fontSize: 11 }}
-                            onClick={() =>
-                              setSharePctDrafts((prev) => ({
-                                ...prev,
-                                [row.caseId]: row.ownershipSharePct === 50 ? 100 : 50,
-                              }))
-                            }
-                          >
-                            {row.ownershipSharePct === 50 ? '100%' : '50:50'}
-                          </button>
-                        </div>
-                        {row.ownershipSharePct < 100 && (
-                          <div style={{ fontSize: 11, color: '#7C3AED', marginTop: 2 }}>
-                            내 지분 {formatKRW(row.myOfficialPriceShare)}
-                          </div>
-                        )}
-                      </td>
-                      <td className="tabular" style={{ textAlign: 'right' }}>{formatKRW(row.taxBase)}</td>
-                      <td className="tabular" style={{ textAlign: 'right' }}>{formatKRW(row.basePropertyTax)}</td>
-                      <td className="tabular" style={{ textAlign: 'right' }}>
-                        {formatKRW(row.urbanAreaTax + row.localEducationTax)}
-                      </td>
-                      <td className="tabular" style={{ textAlign: 'right', fontWeight: 700, color: '#0369A1' }}>
-                        {formatKRW(row.julyDue)}
-                      </td>
-                      <td className="tabular" style={{ textAlign: 'right', fontWeight: 700, color: '#0F766E' }}>
-                        {formatKRW(row.septemberDue)}
-                      </td>
-                      <td className="tabular" style={{ textAlign: 'right', fontWeight: 800 }}>
-                        {formatKRW(row.totalPropertyTax)}
+                      <td colSpan={6} style={{ textAlign: 'right', fontSize: 12, color: 'var(--text-muted)' }}>
+                        {taxYear}년 과세 제외 (체크 시 절세 시뮬레이션에 임시 포함)
                       </td>
                     </tr>
                   ))}
+
                   <tr style={{ background: '#F8FAFC', fontWeight: 800 }}>
-                    <td>합 계 ({propertyTaxSummary.rows.length}건)</td>
+                    <td />
+                    <td>합 계 ({propertyTaxSummary.rows.length}건 과세)</td>
                     <td colSpan={2} className="tabular">내 지분 공시가 합계 {formatKRW(propertyTaxSummary.totalOfficialPrice)}</td>
                     <td />
                     <td className="tabular" style={{ textAlign: 'right' }}>{formatKRW(propertyTaxSummary.totalBasePropertyTax)}</td>
@@ -1019,9 +1181,9 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
         <div className="card">
           <div className="card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
             <div>
-              <h3 className="card-title">3. 보유부동산 종합부동산세 계산 (2026년 12월 1~15일 납부)</h3>
+              <h3 className="card-title">3. 보유부동산 종합부동산세 계산 ({taxYear}년 6월 1일 기준 · 12월 1~15일 납부)</h3>
               <p className="card-subtitle">
-                보유 주택·토지의 공시가격 합계에서 기본공제({isCorporate ? '법인 0원' : '개인 9억 / 1세대1주택 12억'})와 공정시장가액비율, 재산세 중복분을 공제해 예상 종부세와 농어촌특별세(20%)를 산출합니다.
+                {taxYear}년 6월 1일 과세 대상 {holdings.length}건의 공시가격 합계에서 기본공제({isCorporate ? '법인 0원' : '개인 9억 / 1세대1주택 12억'})와 공정시장가액비율, 재산세 중복분을 공제해 예상 종부세와 농어촌특별세(20%)를 산출합니다.
               </p>
             </div>
           </div>

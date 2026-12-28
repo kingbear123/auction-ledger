@@ -108,10 +108,10 @@ import { LandingView } from './components/LandingView';
 import { MonthlyCashflowChart } from './components/MonthlyCashflowChart';
 import { recordAppError } from './lib/errorTracker';
 import {
-  buildHeldRealEstatePortfolio,
   buildRealEstateTaxAlerts,
   calculateComprehensiveTaxPortfolio,
   calculatePropertyTaxPortfolio,
+  evaluateJuneFirstHoldings,
 } from './lib/realEstateTaxEngine';
 import type { SmartCaptureSavePayload } from './components/SmartCaptureModal';
 import type { LegalTab } from './components/LegalModal';
@@ -1763,7 +1763,11 @@ export function App() {
   );
 
   const realEstateTaxAlerts = useMemo(() => {
-    const holdings = buildHeldRealEstatePortfolio(cases);
+    const today = todayISO();
+    const currentTaxYear = Number(today.slice(0, 4)) || new Date().getFullYear();
+    const holdings = evaluateJuneFirstHoldings(cases, entries, currentTaxYear).filter(
+      (h) => h.isTaxableOnJuneFirst
+    );
     const isCorp =
       activeTaxProfile?.businessType === 'corporate' ||
       activeTaxProfile?.businessType === 'corporate_exempt';
@@ -1788,9 +1792,9 @@ export function App() {
       profile: activeTaxProfile,
       propertyTax: propSummary,
       zongbu: zongbuSummary,
-      todayISO: todayISO(),
+      todayISO: today,
     });
-  }, [cases, activeTaxProfile]);
+  }, [cases, entries, activeTaxProfile]);
 
   const urgentPropertyTaxAlertCount = useMemo(
     () => realEstateTaxAlerts.filter((a) => a.urgency === 'urgent' || a.urgency === 'upcoming').length,
@@ -2949,6 +2953,7 @@ export function App() {
             {activeTab === 'property_tax' && (
               <PropertyTaxView
                 cases={cases}
+                entries={entries}
                 profile={activeTaxProfile}
                 onUpdateCaseTaxMeta={handleUpdateCaseTaxMeta}
               />

@@ -5,6 +5,7 @@ import {
   calculateAcquisitionTax,
   calculateComprehensiveTaxPortfolio,
   calculatePropertyTaxPortfolio,
+  evaluateJuneFirstHoldings,
   generateTaxAlertsIcs,
   type HeldPropertyTaxItem,
 } from './realEstateTaxEngine';
@@ -319,5 +320,43 @@ describe('2026 Korean Real-Estate Tax Engine (취득세 · 재산세 · 종부�
     expect(halfZongbu.housingBasicDeduction).toBe(900_000_000);
     expect(halfZongbu.isTaxable).toBe(false);
     expect(halfZongbu.totalZongbuDue).toBe(0);
+  });
+
+  test('RT-6: Statutory June 1 cutoff includes post-June-1 sales in current year, excludes post-June-1 acquisitions until next year', () => {
+    const demo = buildVirtualDemoDataset('test-june1');
+    const corpCases = demo.cases.filter((c) => c.businessId === 'demo-biz-3');
+    const corpEntries = demo.entries.filter((e) => e.businessId === 'demo-biz-3');
+    const year = new Date().getFullYear();
+
+    // 1) 올해(year년 6월 1일 기준):
+    //    - 대치동(2월 취득 -> 8월 매도완료) & 해운대(4월 취득 -> 10월 매도완료): 6.1 보유였으므로 올해 과세 포함!
+    //    - 연남동(7월 20일 취득): 6.2 이후 취득이므로 올해 비과세!
+    //    - 분당/송도/잠실/용인(6.1 전 취득 보유): 올해 과세 포함!
+    const evalCurrent = evaluateJuneFirstHoldings(corpCases, corpEntries, year);
+    expect(evalCurrent.length).toBe(7); // 차량 제외 부동산 7건 전체
+
+    const daechiCur = evalCurrent.find((h) => h.caseId === 'demo-corp-case-1')!;
+    expect(daechiCur.juneFirstStatus).toBe('taxable_sold_after');
+    expect(daechiCur.isTaxableOnJuneFirst).toBe(true);
+
+    const yeonnamCur = evalCurrent.find((h) => h.caseId === 'demo-corp-case-7')!;
+    expect(yeonnamCur.juneFirstStatus).toBe('exempt_acquired_after');
+    expect(yeonnamCur.isTaxableOnJuneFirst).toBe(false);
+
+    expect(evalCurrent.filter((h) => h.isTaxableOnJuneFirst).length).toBe(6);
+
+    // 2) 내년(year+1년 6월 1일 기준):
+    //    - 대치동/해운대(작년 매도완료) -> 비과세 제외!
+    //    - 연남동(작년 7월 취득) -> 내년부터 과세 포함!
+    const evalNext = evaluateJuneFirstHoldings(corpCases, corpEntries, year + 1);
+    const daechiNext = evalNext.find((h) => h.caseId === 'demo-corp-case-1')!;
+    expect(daechiNext.juneFirstStatus).toBe('exempt_sold_before');
+    expect(daechiNext.isTaxableOnJuneFirst).toBe(false);
+
+    const yeonnamNext = evalNext.find((h) => h.caseId === 'demo-corp-case-7')!;
+    expect(yeonnamNext.juneFirstStatus).toBe('taxable_holding');
+    expect(yeonnamNext.isTaxableOnJuneFirst).toBe(true);
+
+    expect(evalNext.filter((h) => h.isTaxableOnJuneFirst).length).toBe(5);
   });
 });
