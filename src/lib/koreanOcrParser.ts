@@ -535,8 +535,11 @@ const SHORT_COURT_ALIASES: Array<[RegExp, string]> = [
   [/거창지원/, '창원지방법원 거창지원'],
 ];
 
+const UI_BUTTON_CUTOFF_RE =
+  /\s*(?:도로명\s*검색|도로명\s*보기|도로명\s*주소|지번\s*검색|지번\s*주소|다음\s*지도|네이버\s*지도|카카오\s*맵|카카오\s*지도|구글\s*지도|구글\s*맵|지도\s*보기|지적도|위성\s*지도|스카이뷰|로드뷰|거리뷰|주소\s*복사|실거래가|등기부\s*열람|등기부\s*등본|건축물\s*대장|주변\s*시세|주변\s*낙찰|인근\s*낙찰|관심\s*물건|물건\s*보기|인쇄|새\s*주소).*$/i;
+
 const UI_MAP_JUNK_RE =
-  /\s*(?:다음지도|네이버지도|카카오맵|카카오지도|구글지도|구글맵|지도보기|지적도|위성지도|스카이뷰|로드뷰|거리뷰|주소복사|지도|복사)(?:\s+(?:다음지도|네이버지도|카카오맵|카카오지도|구글지도|구글맵|지도보기|지적도|위성지도|스카이뷰|로드뷰|거리뷰|주소복사|지도|복사))*\s*$/g;
+  /\s*(?:도로명검색|도로명보기|도로명주소|지번검색|다음지도|네이버지도|카카오맵|카카오지도|구글지도|구글맵|지도보기|지적도|위성지도|스카이뷰|로드뷰|거리뷰|주소복사|실거래가|지도|복사|검색)(?:\s+(?:도로명검색|도로명보기|도로명주소|지번검색|다음지도|네이버지도|카카오맵|카카오지도|구글지도|구글맵|지도보기|지적도|위성지도|스카이뷰|로드뷰|거리뷰|주소복사|실거래가|지도|복사|검색))*\s*$/g;
 
 function cleanExtractedAddress(rawLine: string): string {
   return rawLine
@@ -544,9 +547,11 @@ function cleanExtractedAddress(rawLine: string): string {
       /^(?:\[?(?:물\s*건\s*소\s*재\s*지|부\s*동\s*산\s*의\s*표\s*시|소\s*재\s*지|새\s*주\s*소|도\s*로\s*명\s*주\s*소|도\s*로\s*명|지\s*번\s*주\s*소|주\s*소)\]?\s*[:：]?\s*)+/,
       ''
     )
+    .replace(UI_BUTTON_CUTOFF_RE, '')
     .replace(UI_MAP_JUNK_RE, '')
-    .replace(/\s*(?:다음지도|네이버지도|카카오맵|구글지도|로드뷰|거리뷰|주소복사).*$/, '')
+    .replace(/\s*\(\s*도로명[^)]*\)\s*$/i, '')
     .replace(/\s*\(도로명.*$/, '')
+    .replace(/\s*\[(?:도로명|지번|지도|검색)[^\]]*\]\s*$/gi, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 140);
@@ -558,12 +563,19 @@ export function parseAuctionCaseNoticeText(rawText: string, confidence = 0.85): 
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
-  // Pair adjacent lines to handle HTML table copy-paste where <th>Label</th>\n<td>Value</td> splits onto two lines
+  // Pair adjacent lines to handle HTML table copy-paste where <th>Label</th>\n<td>Value</td> splits onto 2~3 lines
   const pairedLines: string[] = [];
+  const multiLines: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     pairedLines.push(lines[i]);
+    multiLines.push(lines[i]);
     if (i + 1 < lines.length) {
-      pairedLines.push(`${lines[i]} ${lines[i + 1]}`);
+      const p2 = `${lines[i]} ${lines[i + 1]}`;
+      pairedLines.push(p2);
+      multiLines.push(p2);
+    }
+    if (i + 2 < lines.length) {
+      multiLines.push(`${lines[i]} ${lines[i + 1]} ${lines[i + 2]}`);
     }
   }
   const normalized = compact.replace(/\s+/g, ' ');
@@ -571,7 +583,7 @@ export function parseAuctionCaseNoticeText(rawText: string, confidence = 0.85): 
 
   const isPublicSale = /온비드|한국자산관리공사|공매|물건관리번호|매각결정통지|압류재산/.test(noSpaceText);
   const isGgOrPortalAuction =
-    /지지옥션|굿옥션|옥션원|스피드옥션|경매마당|다음지도|네이버지도|새주소|물건종별/.test(noSpaceText);
+    /지지옥션|굿옥션|옥션원|스피드옥션|경매마당|다음지도|네이버지도|새주소|물건종별|도로명검색/.test(noSpaceText);
   const isTankAuction = /탱크옥션|tankauction|최고가매수|매각물건명세|유찰\d+회/.test(noSpaceText);
   const saleType: 'auction' | 'public_sale' = isPublicSale ? 'public_sale' : 'auction';
 
@@ -600,30 +612,61 @@ export function parseAuctionCaseNoticeText(rawText: string, confidence = 0.85): 
     else if (/다세대|빌라|연립|단독주택|다가구|근린주택/.test(noSpaceText)) propertySubtype = 'villa';
     else if (/근린|상가|점포|공장|창고|업무시설|지식산업센터|숙박|모텔/.test(noSpaceText))
       propertySubtype = 'commercial';
-    else if (/(?:대지|임야|토지|잡종지|농지|전답)/.test(noSpaceText) && !/건물면적|전용면적/.test(noSpaceText))
+    else if (/(?:대지|임야|토지|잡종지|농지|전답)/.test(noSpaceText) && !/건물면적|전용면적|전유면적|전유부분/.test(noSpaceText))
       propertySubtype = 'land';
   }
 
-  // Exclusive / Building area (㎡) — handles spaced labels like "건 물 면 적 84.95㎡" & "전 용 면 적 : 84.92㎡"
+  // Exclusive / Building area (㎡) — strictly prioritizes 전용/전유/건물 and NEVER captures 대지권/토지/공급/계약 area!
   let exclusiveAreaSqm: number | undefined;
-  const areaRe =
-    /(?:전\s*용\s*면\s*적|전\s*용|건\s*물\s*면\s*적|건\s*물)\s*(?:\([^)]*\))?\s*[:：]?\s*(\d{1,4}(?:\.\d{1,2})?)\s*(?:㎡|m2|m²|제곱미터)/i;
-  for (const l of pairedLines) {
-    const areaMatch = l.match(areaRe);
-    if (areaMatch) {
-      const val = Number.parseFloat(areaMatch[1]);
-      if (Number.isFinite(val) && val > 0 && val < 100_000) {
-        exclusiveAreaSqm = val;
-        break;
+  const LAND_AREA_PREFIX_RE = /(?:대\s*지\s*권|대\s*지|토\s*지|임\s*야|공\s*급|계\s*약|연\s*면\s*적)/;
+
+  const tryExtractArea = (sourceLines: string[], re: RegExp): number | undefined => {
+    for (const l of sourceLines) {
+      // Remove any leading land/대지권 segment on the same line before matching building/exclusive area
+      const m = l.match(re);
+      if (m && m[1]) {
+        const matchIdx = m.index ?? 0;
+        const matchedText = m[0];
+        // Guard against crossing from a building label over a land label (e.g. "건물... 대지권 35.12㎡")
+        if (LAND_AREA_PREFIX_RE.test(matchedText)) continue;
+        // Guard against matching a number immediately preceded by 대지권/토지
+        const beforeNum = l.slice(Math.max(0, matchIdx - 12), matchIdx);
+        if (/(?:대\s*지\s*권|토\s*지)\s*$/.test(beforeNum)) continue;
+        const val = Number.parseFloat(m[1]);
+        if (Number.isFinite(val) && val > 0 && val < 100_000) {
+          return val;
+        }
       }
     }
-  }
+    return undefined;
+  };
+
+  // Tier 1: Explicit 전용면적 / 전유면적 / 전유부분 / 건물(전용)
+  const exclusiveStrictRe =
+    /(?:전\s*용\s*면\s*적|전\s*유\s*면\s*적|전\s*유\s*부\s*분|전\s*용\s*부\s*분|건\s*물\s*\(\s*전\s*용\s*\)|전\s*용)\s*(?:\([^)]{1,20}\))?\s*[:：]?\s*(\d{1,4}(?:\.\d{1,2})?)\s*(?:㎡|m2|m²|제곱미터)/i;
+  // Tier 2: 건물면적 / 건물 (excluding 대지권/토지)
+  const buildingAreaRe =
+    /(?:건\s*물\s*면\s*적|건\s*물\s*총\s*면\s*적|건\s*물)\s*(?:\([^)]{1,20}\))?\s*[:：]?\s*(\d{1,4}(?:\.\d{1,2})?)\s*(?:㎡|m2|m²|제곱미터)/i;
+
+  exclusiveAreaSqm =
+    tryExtractArea(lines, exclusiveStrictRe) ??
+    tryExtractArea(pairedLines, exclusiveStrictRe) ??
+    tryExtractArea(lines, buildingAreaRe) ??
+    tryExtractArea(pairedLines, buildingAreaRe);
+
+  // Tier 3: Safe fallback scanning all "XX.XX㎡ (YY평)" matches while strictly skipping 대지권/토지/공급/계약
   if (!exclusiveAreaSqm) {
-    const fallbackArea = normalized.match(/(\d{1,4}(?:\.\d{1,2})?)\s*(?:㎡|m²)\s*\(\s*\d{1,4}(?:\.\d{1,2})?\s*평\s*\)/i);
-    if (fallbackArea) {
-      const val = Number.parseFloat(fallbackArea[1]);
-      if (Number.isFinite(val) && val > 0 && val < 100_000) {
+    const allAreaMatches = Array.from(
+      normalized.matchAll(/(\d{1,4}(?:\.\d{1,2})?)\s*(?:㎡|m²|m2)\s*(?:\(\s*\d{1,4}(?:\.\d{1,2})?\s*평\s*\))?/gi)
+    );
+    for (const am of allAreaMatches) {
+      const idx = am.index ?? 0;
+      const prefix = normalized.slice(Math.max(0, idx - 22), idx);
+      if (LAND_AREA_PREFIX_RE.test(prefix)) continue;
+      const val = Number.parseFloat(am[1]);
+      if (Number.isFinite(val) && val > 5 && val < 100_000) {
         exclusiveAreaSqm = val;
+        break;
       }
     }
   }
@@ -658,7 +701,7 @@ export function parseAuctionCaseNoticeText(rawText: string, confidence = 0.85): 
     }
   }
 
-  // Property address (handles spaced "소 재 지" / "새 주 소" and strips map button text)
+  // Property address (handles spaced "소 재 지" / "새 주 소" and strips 도로명검색 + map button text)
   let address = '';
   const provinceRe =
     /(?:서울(?:특별시)?|경기(?:도)?|인천(?:광역시)?|부산(?:광역시)?|대구(?:광역시)?|대전(?:광역시)?|광주(?:광역시)?|울산(?:광역시)?|세종(?:특별자치시)?|강원(?:특별자치도|도)?|충북|충청북도|충남|충청남도|전북|전북특별자치도|전라북도|전남|전라남도|경북|경상북도|경남|경상남도|제주(?:특별자치도)?)/;
@@ -680,12 +723,12 @@ export function parseAuctionCaseNoticeText(rawText: string, confidence = 0.85): 
   }
 
   const amountToken = String.raw`(?:금\s*)?[₩￦\\]?\s*((?:\d+(?:\.\d+)?\s*억(?:\s*[\d,]+(?:\.\d+)?\s*만)?(?:\s*[\d,]+\s*천)?)|(?:[\d,]+(?:\.\d+)?\s*만(?:\s*[\d,]+\s*천)?)|(?:[\d,]{5,15}))\s*원?`;
-  // Allow optional "(70%)", "70%", "(10%)", "1차" between label and amount!
-  const optionalRatioGap = String.raw`(?:\s*(?:\([^)]{1,18}\)|\d{1,3}(?:\.\d+)?%|\d+차))*`;
+  // ONLY skip ratio/round annotations like "(70%)", "(76.8%)", "(10%)", "(1차)", "70%" — NEVER swallow a money amount like "(142,100,000원)"!
+  const optionalRatioGap = String.raw`(?:\s*(?:\([^)]{1,18}?(?:%|차|비율)[^)]*\)|\d{1,3}(?:\.\d+)?%|\d+차))*`;
 
   const findAmountByLabel = (labelPattern: string): number => {
-    const re = new RegExp(`(?:${labelPattern})${optionalRatioGap}\\s*[:：]?\\s*${amountToken}`, 'i');
-    for (const l of pairedLines) {
+    const re = new RegExp(`(?:${labelPattern})${optionalRatioGap}\\s*[:：]?\\s*\\(?\\s*${amountToken}`, 'i');
+    for (const l of multiLines) {
       const m = l.match(re);
       if (m && m[1]) {
         const v = parseFlexibleKoreanAmount(m[1]);
@@ -700,14 +743,30 @@ export function parseAuctionCaseNoticeText(rawText: string, confidence = 0.85): 
     return 0;
   };
 
+  // Tier 1: Explicit winning bid labels (낙찰가 / 낙찰금액 / 낙찰가액 / 매각가격 / 매각대금 / 매각금액 / 매각결정가 / 최고가매수신고가격)
   let winningBidAmount = findAmountByLabel(
-    String.raw`낙\s*찰\s*가\s*격|낙\s*찰\s*금\s*액|낙\s*찰\s*가|매\s*각\s*가\s*격|매\s*각\s*대\s*금|매\s*각\s*가|최\s*고\s*가\s*매\s*수\s*신\s*고\s*가\s*격|최\s*고\s*가\s*매\s*수`
+    String.raw`낙\s*찰\s*가\s*격|낙\s*찰\s*금\s*액|낙\s*찰\s*가\s*액|낙\s*찰\s*가|매\s*각\s*가\s*격|매\s*각\s*대\s*금|매\s*각\s*금\s*액|매\s*각\s*결\s*정\s*가(?:\s*격)?|매\s*각\s*허\s*가\s*가\s*격|매\s*각\s*가|최\s*고\s*가\s*매\s*수\s*신\s*고\s*가(?:\s*격)?|최\s*고\s*가\s*매\s*수(?:\s*가)?|최\s*고\s*가`
   );
-  // Fallback: auction schedule history row like "2026.02.23  낙찰  142,100,000원" or "매각  142,100,000원 (76%)"
+  // Tier 2: Parenthesized court/portal sale result e.g. "매각(142,100,000원)" / "낙찰(1억 4,210만원)" / "매각 (142,100,000 / 76.8%)"
   if (!winningBidAmount) {
-    const historyWinRe = new RegExp(`(?:낙\\s*찰|매\\s*각)${optionalRatioGap}\\s*${amountToken}`, 'i');
-    for (const l of lines) {
-      if (/최\s*저\s*매\s*각|매\s*각\s*기\s*일|매\s*각\s*물\s*건|매\s*각\s*결\s*정/.test(l)) continue;
+    const parenWinRe = new RegExp(`(?:매\\s*각|낙\\s*찰)\\s*\\(\\s*${amountToken}`, 'i');
+    for (const l of multiLines) {
+      if (/최\s*저\s*매\s*각|매\s*각\s*기\s*일|매\s*각\s*물\s*건|매\s*각\s*공\s*고/.test(l)) continue;
+      const m = l.match(parenWinRe);
+      if (m && m[1]) {
+        const v = parseFlexibleKoreanAmount(m[1]);
+        if (v >= 100_000) {
+          winningBidAmount = v;
+          break;
+        }
+      }
+    }
+  }
+  // Tier 3: Auction schedule/result history row e.g. "2026.02.23  낙찰  142,100,000원" or "매각\n142,100,000원 (76.8%)"
+  if (!winningBidAmount) {
+    const historyWinRe = new RegExp(`(?:낙\\s*찰|매\\s*각)(?:\\s*결\\s*과)?${optionalRatioGap}\\s*[:：]?\\s*${amountToken}`, 'i');
+    for (const l of pairedLines) {
+      if (/최\s*저\s*매\s*각|매\s*각\s*기\s*일|매\s*각\s*물\s*건|매\s*각\s*결\s*정\s*일|매\s*각\s*결\s*정\s*기\s*일|매\s*각\s*공\s*고|매\s*각\s*장\s*소/.test(l)) continue;
       const m = l.match(historyWinRe);
       if (m && m[1]) {
         const v = parseFlexibleKoreanAmount(m[1]);

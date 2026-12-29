@@ -49,4 +49,52 @@ describe('Auction Site Copy-Paste & Court Notice Parser', () => {
     expect(parsed.bidDate).toBe('2026-03-02');
     expect(parsed.balanceDueDate).toBe('2026-04-10');
   });
+
+  test('AN-3: Strips 도로명검색 from address, ignores 대지권 area in favor of 전용/전유/건물, and parses 매각(금액) winning bid', () => {
+    const tankStyle = `2025타경10234
+수원지방법원 성남지원 경매2계
+소재지  경기도 성남시 분당구 정자동 178-1 파크뷰 602동 1502호 도로명검색 실거래가 등기부열람
+대지권  41.25㎡ (12.48평)
+전유부분  84.92㎡ (25.69평)
+감정가  520,000,000원
+최저가  (70%) 364,000,000원
+기일내역
+2026.01.19  유찰  520,000,000원
+2026.02.23  매각(416,500,000원)  80.1%`;
+
+    const parsed = parseAuctionCaseNoticeText(tankStyle, 0.98);
+    expect(parsed.address).toBe('경기도 성남시 분당구 정자동 178-1 파크뷰 602동 1502호');
+    expect(parsed.address.includes('도로명')).toBe(false);
+    expect(parsed.exclusiveAreaSqm).toBe(84.92); // Must NOT pick 대지권 41.25!
+    expect(parsed.appraisalAmount).toBe(520_000_000);
+    expect(parsed.minimumBidAmount).toBe(364_000_000);
+    expect(parsed.winningBidAmount).toBe(416_500_000); // Parenthesized 매각(...) parsed!
+  });
+
+  test('AN-4: Never falls back to 대지권 area when only 대지권 is present, and parses 3-line multiline 낙찰가 card', () => {
+    const multilineCard = `2025타경99881
+서울중앙지방법원
+소재지: 서울특별시 강남구 대치동 506 선경아파트 3동 802호 도로명주소 지도보기
+대지권면적 52.3㎡ (15.8평)
+건물(전용) 114.85㎡ (34.7평)
+감정가
+2,400,000,000원
+낙찰가
+(89.5%)
+2,148,000,000원`;
+
+    const parsed = parseAuctionCaseNoticeText(multilineCard, 0.98);
+    expect(parsed.address).toBe('서울특별시 강남구 대치동 506 선경아파트 3동 802호');
+    expect(parsed.exclusiveAreaSqm).toBe(114.85);
+    expect(parsed.appraisalAmount).toBe(2_400_000_000);
+    expect(parsed.winningBidAmount).toBe(2_148_000_000);
+
+    // If ONLY 대지권 exists without any building area, exclusiveAreaSqm must remain undefined (never wrongly filled with land share!)
+    const landShareOnly = `2025타경99882
+서울중앙지방법원
+소재지: 서울특별시 강남구 대치동 506 선경아파트 3동 802호 도로명검색
+대지권 52.3㎡ (15.8평)`;
+    const parsedLandOnly = parseAuctionCaseNoticeText(landShareOnly, 0.98);
+    expect(parsedLandOnly.exclusiveAreaSqm).toBe(undefined);
+  });
 });
