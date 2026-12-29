@@ -437,7 +437,7 @@ export async function generateSampleReceiptBlob(
 export interface ParsedCaseNotice {
   rawText: string;
   confidence: number;
-  detectedSource: 'tankauction' | 'onbid' | 'court_notice' | 'general';
+  detectedSource: 'tankauction' | 'ggauction' | 'onbid' | 'court_notice' | 'general';
   saleType: 'auction' | 'public_sale';
   assetType: 'real_estate' | 'vehicle' | 'movable' | 'other';
   propertySubtype?: 'apartment' | 'villa' | 'officetel' | 'commercial' | 'land' | 'other';
@@ -447,6 +447,7 @@ export interface ParsedCaseNotice {
   address: string;
   title: string;
   winningBidAmount: number;
+  minimumBidAmount: number;
   appraisalAmount: number;
   depositAmount: number;
   bidDate: string;
@@ -455,14 +456,16 @@ export interface ParsedCaseNotice {
 }
 
 function extractIsoDateFromMatch(text: string): string {
-  const m = text.match(/(20\d{2})\s*[.\-/년]\s*(0?[1-9]|1[0-2])\s*[.\-/월]\s*(0?[1-9]|[12]\d|3[01])/);
+  const m = text.match(
+    /(20\d{2})\s*[.\-/년]\s*(1[0-2]|0?[1-9])\s*[.\-/월]\s*(3[01]|[12]\d|0?[1-9])(?!\d)/
+  );
   if (!m) return '';
   return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
 }
 
 /**
  * Parses both plain comma numbers ("416,000,000원") and Korean unit shorthand
- * common on TankAuction ("5억 2,000만원", "4억1,600만", "3,850만원", "5.2억").
+ * common on TankAuction/GGAuction ("5억 2,000만원", "4억1,600만", "3,850만원", "5.2억").
  */
 export function parseFlexibleKoreanAmount(raw: string): number {
   const s = raw.replace(/\s+/g, '');
@@ -528,7 +531,26 @@ const SHORT_COURT_ALIASES: Array<[RegExp, string]> = [
   [/마산지원/, '창원지방법원 마산지원'],
   [/진주지원/, '창원지방법원 진주지원'],
   [/통영지원/, '창원지방법원 통영지원'],
+  [/밀양지원/, '창원지방법원 밀양지원'],
+  [/거창지원/, '창원지방법원 거창지원'],
 ];
+
+const UI_MAP_JUNK_RE =
+  /\s*(?:다음지도|네이버지도|카카오맵|카카오지도|구글지도|구글맵|지도보기|지적도|위성지도|스카이뷰|로드뷰|거리뷰|주소복사|지도|복사)(?:\s+(?:다음지도|네이버지도|카카오맵|카카오지도|구글지도|구글맵|지도보기|지적도|위성지도|스카이뷰|로드뷰|거리뷰|주소복사|지도|복사))*\s*$/g;
+
+function cleanExtractedAddress(rawLine: string): string {
+  return rawLine
+    .replace(
+      /^(?:\[?(?:물\s*건\s*소\s*재\s*지|부\s*동\s*산\s*의\s*표\s*시|소\s*재\s*지|새\s*주\s*소|도\s*로\s*명\s*주\s*소|도\s*로\s*명|지\s*번\s*주\s*소|주\s*소)\]?\s*[:：]?\s*)+/,
+      ''
+    )
+    .replace(UI_MAP_JUNK_RE, '')
+    .replace(/\s*(?:다음지도|네이버지도|카카오맵|구글지도|로드뷰|거리뷰|주소복사).*$/, '')
+    .replace(/\s*\(도로명.*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140);
+}
 
 export function parseAuctionCaseNoticeText(rawText: string, confidence = 0.85): ParsedCaseNotice {
   const compact = rawText.replace(/\r/g, '\n');
@@ -536,52 +558,79 @@ export function parseAuctionCaseNoticeText(rawText: string, confidence = 0.85): 
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
+  // Pair adjacent lines to handle HTML table copy-paste where <th>Label</th>\n<td>Value</td> splits onto two lines
+  const pairedLines: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    pairedLines.push(lines[i]);
+    if (i + 1 < lines.length) {
+      pairedLines.push(`${lines[i]} ${lines[i + 1]}`);
+    }
+  }
   const normalized = compact.replace(/\s+/g, ' ');
+  const noSpaceText = normalized.replace(/\s+/g, '');
 
-  const isTankAuction = /탱크옥션|tankauction|최고가매수|매각물건명세|유찰\s*\d+회|전용\s*\d/.test(normalized);
-  const isPublicSale = /온비드|한국자산관리공사|공매|물건관리번호|매각\s*결정\s*통지|압류재산/.test(normalized);
+  const isPublicSale = /온비드|한국자산관리공사|공매|물건관리번호|매각결정통지|압류재산/.test(noSpaceText);
+  const isGgOrPortalAuction =
+    /지지옥션|굿옥션|옥션원|스피드옥션|경매마당|다음지도|네이버지도|새주소|물건종별/.test(noSpaceText);
+  const isTankAuction = /탱크옥션|tankauction|최고가매수|매각물건명세|유찰\d+회/.test(noSpaceText);
   const saleType: 'auction' | 'public_sale' = isPublicSale ? 'public_sale' : 'auction';
 
   const detectedSource: ParsedCaseNotice['detectedSource'] = isPublicSale
     ? 'onbid'
     : isTankAuction
       ? 'tankauction'
-      : /매각\s*허가\s*결정/.test(normalized)
-        ? 'court_notice'
-        : 'general';
+      : isGgOrPortalAuction
+        ? 'ggauction'
+        : /매각허가결정/.test(noSpaceText)
+          ? 'court_notice'
+          : 'general';
 
   // Asset type & real-estate subtype
   let assetType: 'real_estate' | 'vehicle' | 'movable' | 'other' = 'real_estate';
   let propertySubtype: ParsedCaseNotice['propertySubtype'] = undefined;
 
-  if (/자동차|차량번호|승용차|화물차|중기|건설기계/.test(normalized)) {
+  if (/자동차|차량번호|승용차|화물차|중기|건설기계/.test(noSpaceText)) {
     assetType = 'vehicle';
-  } else if (/유체동산|기계기구|산업장비/.test(normalized)) {
+  } else if (/유체동산|기계기구|산업장비/.test(noSpaceText)) {
     assetType = 'movable';
   } else {
     assetType = 'real_estate';
-    if (/아파트|주상복합/.test(normalized)) propertySubtype = 'apartment';
-    else if (/오피스텔/.test(normalized)) propertySubtype = 'officetel';
-    else if (/다세대|빌라|연립|단독주택|다가구/.test(normalized)) propertySubtype = 'villa';
-    else if (/근린|상가|점포|공장|창고|업무시설|지식산업센터/.test(normalized)) propertySubtype = 'commercial';
-    else if (/(?:대지|임야|토지|잡종지|농지)/.test(normalized)) propertySubtype = 'land';
+    if (/아파트|주상복합/.test(noSpaceText)) propertySubtype = 'apartment';
+    else if (/오피스텔/.test(noSpaceText)) propertySubtype = 'officetel';
+    else if (/다세대|빌라|연립|단독주택|다가구|근린주택/.test(noSpaceText)) propertySubtype = 'villa';
+    else if (/근린|상가|점포|공장|창고|업무시설|지식산업센터|숙박|모텔/.test(noSpaceText))
+      propertySubtype = 'commercial';
+    else if (/(?:대지|임야|토지|잡종지|농지|전답)/.test(noSpaceText) && !/건물면적|전용면적/.test(noSpaceText))
+      propertySubtype = 'land';
   }
 
-  // Exclusive area (㎡) — TankAuction shows "전용면적 84.92㎡" or "전용 84.92㎡" or "건물 84.9㎡"
+  // Exclusive / Building area (㎡) — handles spaced labels like "건 물 면 적 84.95㎡" & "전 용 면 적 : 84.92㎡"
   let exclusiveAreaSqm: number | undefined;
-  const areaMatch = normalized.match(
-    /(?:전용\s*면적|전용|건물\s*면적)\s*[:：]?\s*(\d{1,4}(?:\.\d{1,2})?)\s*(?:㎡|m2|m²|제곱미터)/i
-  );
-  if (areaMatch) {
-    const val = Number.parseFloat(areaMatch[1]);
-    if (Number.isFinite(val) && val > 0 && val < 100_000) {
-      exclusiveAreaSqm = val;
+  const areaRe =
+    /(?:전\s*용\s*면\s*적|전\s*용|건\s*물\s*면\s*적|건\s*물)\s*(?:\([^)]*\))?\s*[:：]?\s*(\d{1,4}(?:\.\d{1,2})?)\s*(?:㎡|m2|m²|제곱미터)/i;
+  for (const l of pairedLines) {
+    const areaMatch = l.match(areaRe);
+    if (areaMatch) {
+      const val = Number.parseFloat(areaMatch[1]);
+      if (Number.isFinite(val) && val > 0 && val < 100_000) {
+        exclusiveAreaSqm = val;
+        break;
+      }
+    }
+  }
+  if (!exclusiveAreaSqm) {
+    const fallbackArea = normalized.match(/(\d{1,4}(?:\.\d{1,2})?)\s*(?:㎡|m²)\s*\(\s*\d{1,4}(?:\.\d{1,2})?\s*평\s*\)/i);
+    if (fallbackArea) {
+      const val = Number.parseFloat(fallbackArea[1]);
+      if (Number.isFinite(val) && val > 0 && val < 100_000) {
+        exclusiveAreaSqm = val;
+      }
     }
   }
 
-  // Case number (supports TankAuction "2026타경12345[1]" / "2026타경12345 (1)" and Onbid "2026-01234-001")
+  // Case number (supports "2024타경37338", "2026타경12345[1]", "2024 타경 37338 (1)", Onbid "2026-01234-001")
   let caseNumber = '';
-  const auctionCaseMatch = normalized.match(/(20\d{2})\s*타경\s*(\d{2,7})(?:\s*[\[(](\d{1,3})[\])])?/);
+  const auctionCaseMatch = normalized.match(/(20\d{2})\s*타\s*경\s*(\d{2,7})(?:\s*[\[(](\d{1,3})[\])])?/);
   const onbidCaseMatch = normalized.match(/(20\d{2}\s*[-]\s*\d{4,6}\s*[-]\s*\d{2,4})/);
   if (auctionCaseMatch) {
     caseNumber = auctionCaseMatch[3]
@@ -591,42 +640,52 @@ export function parseAuctionCaseNoticeText(rawText: string, confidence = 0.85): 
     caseNumber = onbidCaseMatch[1].replace(/\s+/g, '');
   }
 
-  // Court / Agency name (full name or TankAuction shortened form like "서울중앙 1계" / "성남지원")
+  // Court / Agency name (supports fully spaced legal headers like "창 원 지 방 법 원 진 주 지 원" & short aliases)
   let courtName = '';
-  const fullCourtMatch = normalized.match(/([가-힣]{2,6}지방법원(?:\s*[가-힣]{2,5}지원)?)/);
+  const fullCourtMatch = noSpaceText.match(/([가-힣]{2,6}지방법원)([가-힣]{2,5}지원)?/);
   if (fullCourtMatch) {
-    courtName = fullCourtMatch[1].replace(/\s+/g, ' ').trim();
+    courtName = fullCourtMatch[2]
+      ? `${fullCourtMatch[1]} ${fullCourtMatch[2]}`
+      : fullCourtMatch[1];
   } else if (isPublicSale) {
     courtName = '한국자산관리공사 (온비드)';
   } else {
     for (const [re, resolvedCourt] of SHORT_COURT_ALIASES) {
-      if (re.test(normalized)) {
+      if (re.test(noSpaceText) || re.test(normalized)) {
         courtName = resolvedCourt;
         break;
       }
     }
   }
 
-  // Property address (prefers explicit road/address line, strips "[도로명]" / "소재지:" prefixes)
+  // Property address (handles spaced "소 재 지" / "새 주 소" and strips map button text)
   let address = '';
   const provinceRe =
     /(?:서울(?:특별시)?|경기(?:도)?|인천(?:광역시)?|부산(?:광역시)?|대구(?:광역시)?|대전(?:광역시)?|광주(?:광역시)?|울산(?:광역시)?|세종(?:특별자치시)?|강원(?:특별자치도|도)?|충북|충청북도|충남|충청남도|전북|전북특별자치도|전라북도|전남|전라남도|경북|경상북도|경남|경상남도|제주(?:특별자치도)?)/;
-  const candidateAddrLines = lines.filter((l) => provinceRe.test(l) && /(?:구|시|군|로|길|동|읍|면)/.test(l));
+  const isAddrCandidate = (l: string) =>
+    provinceRe.test(l) &&
+    /(?:구|시|군|로|길|동|읍|면)/.test(l) &&
+    !/지방법원|지원\s*매각기일|전화\s*:/.test(l);
+  const singleAddrLines = lines.filter(isAddrCandidate);
+  const candidateAddrLines = singleAddrLines.length > 0 ? singleAddrLines : pairedLines.filter(isAddrCandidate);
   const bestAddrLine =
-    candidateAddrLines.find((l) => /소재지|주소|도로명|지번/.test(l)) || candidateAddrLines[0] || '';
+    candidateAddrLines.find((l) => /소\s*재\s*지|물\s*건\s*소\s*재\s*지|부\s*동\s*산\s*의\s*표\s*시/.test(l)) ||
+    candidateAddrLines.find((l) => /새\s*주\s*소|도\s*로\s*명|지\s*번|주\s*소/.test(l)) ||
+    candidateAddrLines[0] ||
+    '';
   if (bestAddrLine) {
-    address = bestAddrLine
-      .replace(/^(?:\[?(?:물건\s*소재지|부동산의\s*표시|소재지|도로명\s*주소|도로명|지번\s*주소|주소)\]?\s*[:：]?\s*)+/, '')
-      .replace(/\s*\(도로명.*$/, '')
-      .trim()
-      .slice(0, 140);
+    const cleaned = cleanExtractedAddress(bestAddrLine);
+    const provIdx = cleaned.search(provinceRe);
+    address = provIdx > 0 ? cleaned.slice(provIdx).trim() : cleaned;
   }
 
-  const amountToken = String.raw`(?:금\s*)?[₩\\]?\s*((?:\d+(?:\.\d+)?\s*억(?:\s*[\d,]+(?:\.\d+)?\s*만)?(?:\s*[\d,]+\s*천)?)|(?:[\d,]+(?:\.\d+)?\s*만(?:\s*[\d,]+\s*천)?)|(?:[\d,]{5,15}))\s*원?`;
+  const amountToken = String.raw`(?:금\s*)?[₩￦\\]?\s*((?:\d+(?:\.\d+)?\s*억(?:\s*[\d,]+(?:\.\d+)?\s*만)?(?:\s*[\d,]+\s*천)?)|(?:[\d,]+(?:\.\d+)?\s*만(?:\s*[\d,]+\s*천)?)|(?:[\d,]{5,15}))\s*원?`;
+  // Allow optional "(70%)", "70%", "(10%)", "1차" between label and amount!
+  const optionalRatioGap = String.raw`(?:\s*(?:\([^)]{1,18}\)|\d{1,3}(?:\.\d+)?%|\d+차))*`;
 
   const findAmountByLabel = (labelPattern: string): number => {
-    const re = new RegExp(`(?:${labelPattern})(?:\\s*\\([^)]*\\))?\\s*[:：]?\\s*${amountToken}`, 'i');
-    for (const l of lines) {
+    const re = new RegExp(`(?:${labelPattern})${optionalRatioGap}\\s*[:：]?\\s*${amountToken}`, 'i');
+    for (const l of pairedLines) {
       const m = l.match(re);
       if (m && m[1]) {
         const v = parseFlexibleKoreanAmount(m[1]);
@@ -641,30 +700,61 @@ export function parseAuctionCaseNoticeText(rawText: string, confidence = 0.85): 
     return 0;
   };
 
-  const winningBidAmount = findAmountByLabel(
-    String.raw`낙찰\s*가격|낙찰\s*금액|낙찰가|매각\s*가격|매각\s*대금|매각가|최고가\s*매수\s*신고\s*가격|최고가\s*매수`
+  let winningBidAmount = findAmountByLabel(
+    String.raw`낙\s*찰\s*가\s*격|낙\s*찰\s*금\s*액|낙\s*찰\s*가|매\s*각\s*가\s*격|매\s*각\s*대\s*금|매\s*각\s*가|최\s*고\s*가\s*매\s*수\s*신\s*고\s*가\s*격|최\s*고\s*가\s*매\s*수`
   );
-  const appraisalAmount = findAmountByLabel(String.raw`감정\s*평가액|감정\s*가격|감정가`);
-  const depositAmount = findAmountByLabel(String.raw`입찰\s*보증금|매수\s*신청\s*보증금|보증금`);
-
-  // Dates
-  let bidDate = '';
-  let balanceDueDate = '';
-  for (const l of lines) {
-    if (!bidDate && /(?:매각\s*기일|입찰\s*기일|입찰일|낙찰일|매각\s*결정일)/.test(l)) {
-      bidDate = extractIsoDateFromMatch(l);
-    }
-    if (!balanceDueDate && /(?:대금\s*지급\s*기한|대금\s*납부\s*기한|잔금\s*납부\s*기한|납부\s*기한)/.test(l)) {
-      balanceDueDate = extractIsoDateFromMatch(l);
+  // Fallback: auction schedule history row like "2026.02.23  낙찰  142,100,000원" or "매각  142,100,000원 (76%)"
+  if (!winningBidAmount) {
+    const historyWinRe = new RegExp(`(?:낙\\s*찰|매\\s*각)${optionalRatioGap}\\s*${amountToken}`, 'i');
+    for (const l of lines) {
+      if (/최\s*저\s*매\s*각|매\s*각\s*기\s*일|매\s*각\s*물\s*건|매\s*각\s*결\s*정/.test(l)) continue;
+      const m = l.match(historyWinRe);
+      if (m && m[1]) {
+        const v = parseFlexibleKoreanAmount(m[1]);
+        if (v >= 100_000) {
+          winningBidAmount = v;
+          break;
+        }
+      }
     }
   }
+
+  const appraisalAmount = findAmountByLabel(String.raw`감\s*정\s*평\s*가\s*액|감\s*정\s*가\s*격|감\s*정\s*가`);
+  const minimumBidAmount = findAmountByLabel(
+    String.raw`최\s*저\s*매\s*각\s*가\s*격|최\s*저\s*입\s*찰\s*가\s*격|최\s*저\s*가\s*격|최\s*저\s*가`
+  );
+  const depositAmount = findAmountByLabel(
+    String.raw`입\s*찰\s*보\s*증\s*금|매\s*수\s*신\s*청\s*보\s*증\s*금|보\s*증\s*금`
+  );
+
+  // Dates (supports spaced Korean labels like "매 각 기 일", "대 금 지 급 기 한", scanning single lines first)
+  let bidDate = '';
+  let balanceDueDate = '';
+  const extractLabeledDate = (sourceLines: string[], labelRe: RegExp): string => {
+    for (const l of sourceLines) {
+      const m = l.match(labelRe);
+      if (m && m.index !== undefined) {
+        const afterLabel = l.slice(m.index + m[0].length);
+        const dt = extractIsoDateFromMatch(afterLabel) || extractIsoDateFromMatch(l);
+        if (dt) return dt;
+      }
+    }
+    return '';
+  };
+  const bidDateRe = /(?:매\s*각\s*기\s*일|입\s*찰\s*기\s*일|입\s*찰\s*일|낙\s*찰\s*일|매\s*각\s*결\s*정\s*일)/;
+  const balDateRe = /(?:대\s*금\s*지\s*급\s*기\s*한|대\s*금\s*납\s*부\s*기\s*한|잔\s*금\s*납\s*부\s*기\s*한|납\s*부\s*기\s*한)/;
+  bidDate = extractLabeledDate(lines, bidDateRe) || extractLabeledDate(pairedLines, bidDateRe);
+  balanceDueDate = extractLabeledDate(lines, balDateRe) || extractLabeledDate(pairedLines, balDateRe);
   if (!bidDate) bidDate = extractIsoDateFromMatch(normalized) || todayISO();
 
-  // Build concise title (try apartment/building name or shortened address)
+  // Build concise title (strip province prefix & keep concise street/building info)
   let title = '';
   if (address) {
     title = address
-      .replace(/^(?:서울특별시|경기도|인천광역시|부산광역시|대구광역시|대전광역시|광주광역시|울산광역시|세종특별자치시|강원특별자치도|제주특별자치도)\s+/, '')
+      .replace(
+        /^(?:서울특별시|서울시|경기도|인천광역시|부산광역시|대구광역시|대전광역시|광주광역시|울산광역시|세종특별자치시|강원특별자치도|강원도|충청북도|충청남도|전북특별자치도|전라북도|전라남도|경상북도|경상남도|제주특별자치도)\s+/,
+        ''
+      )
       .slice(0, 44);
   } else if (caseNumber) {
     title = `${caseNumber} 낙찰물건`;
@@ -676,8 +766,10 @@ export function parseAuctionCaseNoticeText(rawText: string, confidence = 0.85): 
   if (address) extractedCount++;
   if (appraisalAmount > 0) extractedCount++;
   if (winningBidAmount > 0) extractedCount++;
+  if (minimumBidAmount > 0 && winningBidAmount === 0) extractedCount++;
   if (depositAmount > 0) extractedCount++;
   if (exclusiveAreaSqm) extractedCount++;
+  if (bidDate && bidDate !== todayISO()) extractedCount++;
 
   return {
     rawText,
@@ -692,8 +784,15 @@ export function parseAuctionCaseNoticeText(rawText: string, confidence = 0.85): 
     address,
     title,
     winningBidAmount,
+    minimumBidAmount,
     appraisalAmount,
-    depositAmount: depositAmount || (winningBidAmount > 0 ? Math.round(winningBidAmount * 0.1) : 0),
+    depositAmount:
+      depositAmount ||
+      (winningBidAmount > 0
+        ? Math.round(winningBidAmount * 0.1)
+        : minimumBidAmount > 0
+          ? Math.round(minimumBidAmount * 0.1)
+          : 0),
     bidDate,
     balanceDueDate,
     extractedCount,
@@ -740,6 +839,96 @@ export async function runCaseNoticeOcr(
   } finally {
     await worker.terminate();
   }
+}
+
+/**
+ * Unified court/onbid notice extractor supporting BOTH PDF files (direct text layer + scanned-PDF OCR fallback)
+ * and image files (high-res OCR).
+ */
+export async function runCaseNoticeFileExtraction(
+  fileBlob: Blob,
+  filename = '',
+  onProgress?: (pct: number, statusText: string) => void
+): Promise<ParsedCaseNotice> {
+  const isPdf =
+    fileBlob.type === 'application/pdf' || filename.toLowerCase().endsWith('.pdf');
+
+  if (isPdf) {
+    onProgress?.(15, 'PDF 매각결정문 텍스트 레이어 읽는 중...');
+    const pdfjsLib = await import('pdfjs-dist');
+    pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
+
+    const ab = await fileBlob.arrayBuffer();
+    const loadingTask = pdfjsLib.getDocument({
+      data: new Uint8Array(ab),
+      cMapUrl: '/pdfjs/cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: '/pdfjs/standard_fonts/',
+    });
+    const pdf = await loadingTask.promise;
+
+    try {
+      const pageCount = Math.min(pdf.numPages, 3);
+      const extractedPages: string[] = [];
+
+      for (let p = 1; p <= pageCount; p++) {
+        const page = await pdf.getPage(p);
+        const content = await page.getTextContent();
+        // Group PDF text items into visual lines by rounded Y coordinate
+        const lineBuckets = new Map<number, Array<{ x: number; str: string }>>();
+        for (const item of content.items) {
+          if (!('str' in item) || !item.str.trim()) continue;
+          const tx = item.transform as number[];
+          const x = tx?.[4] ?? 0;
+          const y = Math.round((tx?.[5] ?? 0) / 4) * 4;
+          const list = lineBuckets.get(y) || [];
+          list.push({ x, str: item.str });
+          lineBuckets.set(y, list);
+        }
+        const sortedY = Array.from(lineBuckets.keys()).sort((a, b) => b - a);
+        const pageLines = sortedY.map((y) =>
+          (lineBuckets.get(y) || [])
+            .sort((a, b) => a.x - b.x)
+            .map((it) => it.str)
+            .join(' ')
+            .trim()
+        );
+        extractedPages.push(pageLines.join('\n'));
+      }
+
+      const combinedText = extractedPages.join('\n').trim();
+      if (combinedText.replace(/\s+/g, '').length >= 25) {
+        onProgress?.(100, 'PDF 결정문 텍스트 직접 추출 완료');
+        return parseAuctionCaseNoticeText(combinedText, 0.99);
+      }
+
+      // Scanned image-only PDF -> render page 1 to HiDPI canvas and run OCR
+      onProgress?.(30, '스캔된 PDF 이미지 변환 후 OCR 인식 준비 중...');
+      const page1 = await pdf.getPage(1);
+      const viewport = page1.getViewport({ scale: 2.0 });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('PDF 캔버스 렌더링에 실패했습니다.');
+      await page1.render({ canvasContext: ctx, viewport, canvas }).promise;
+      const imgBlob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error('PDF 페이지 이미지 변환 실패'))),
+          'image/jpeg',
+          0.9
+        );
+      });
+      return runCaseNoticeOcr(imgBlob, onProgress);
+    } finally {
+      await loadingTask.destroy();
+    }
+  }
+
+  // Regular photo/screenshot image -> high-legibility compression then OCR
+  onProgress?.(8, '결정문 이미지 해상도 최적화 중...');
+  const comp = await compressImageForStorage(fileBlob, 1800, 0.88);
+  return runCaseNoticeOcr(comp.blob, onProgress);
 }
 
 export async function generateSampleCaseNoticeBlob(

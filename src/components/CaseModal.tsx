@@ -25,10 +25,9 @@ import {
 } from '../lib/taxBookkeepingEngine';
 import { resolveKoreanCourtByAddress } from '../lib/koreanCourtJurisdiction';
 import {
-  compressImageForStorage,
   generateSampleCaseNoticeBlob,
   parseAuctionCaseNoticeText,
-  runCaseNoticeOcr,
+  runCaseNoticeFileExtraction,
   SAMPLE_TANKAUCTION_TEXT,
   type ParsedCaseNotice,
 } from '../lib/koreanOcrParser';
@@ -98,6 +97,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrStatusMsg, setOcrStatusMsg] = useState('');
   const [ocrDoneMsg, setOcrDoneMsg] = useState('');
+  const [lastParsed, setLastParsed] = useState<ParsedCaseNotice | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -292,19 +292,22 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
     const sourceTag =
       parsed.detectedSource === 'tankauction'
         ? '탱크옥션 포맷'
-        : parsed.detectedSource === 'onbid'
-          ? '온비드 공매 포맷'
-          : SALE_TYPE_LABELS[parsed.saleType];
+        : parsed.detectedSource === 'ggauction'
+          ? '경매정보 사이트 포맷'
+          : parsed.detectedSource === 'onbid'
+            ? '온비드 공매 포맷'
+            : SALE_TYPE_LABELS[parsed.saleType];
 
+    setLastParsed(parsed);
     setOcrDoneMsg(
-      `${originLabel} 완료 (${sourceTag} · 핵심 항목 ${parsed.extractedCount}개 추출). 아래 내용을 확인 후 등록해 주세요.`
+      `${originLabel} 완료 (${sourceTag} · 핵심 항목 ${parsed.extractedCount}개 추출). 아래 채워진 내용을 확인 후 등록해 주세요.`
     );
   };
 
   const handleAnalyzePastedText = (textOverride?: string) => {
     const raw = (textOverride ?? pasteText).trim();
     if (!raw) {
-      setError('탱크옥션 등 경매 사이트에서 복사한 물건 정보를 먼저 붙여넣어 주세요.');
+      setError('탱크옥션·지지옥션 등 경매 사이트에서 복사한 물건 정보를 먼저 붙여넣어 주세요.');
       return;
     }
     setError('');
@@ -316,19 +319,34 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
     applyParsedNotice(parsed, '텍스트 분석');
   };
 
-  const processNoticeBlob = async (fileBlob: Blob) => {
+  const processNoticeBlob = async (fileBlob: Blob, filename = '') => {
     setError('');
     setOcrDoneMsg('');
+    setLastParsed(null);
     setOcrRunning(true);
     setOcrProgress(6);
-    setOcrStatusMsg('결정문 이미지 최적화 중...');
+    setOcrStatusMsg(
+      fileBlob.type === 'application/pdf' || filename.toLowerCase().endsWith('.pdf')
+        ? 'PDF 매각결정문 분석 중...'
+        : '결정문 이미지 최적화 중...'
+    );
     try {
-      const comp = await compressImageForStorage(fileBlob, 1400, 0.82);
-      const parsed = await runCaseNoticeOcr(comp.blob, (pct, msg) => {
+      const parsed = await runCaseNoticeFileExtraction(fileBlob, filename, (pct, msg) => {
         setOcrProgress(pct);
         setOcrStatusMsg(msg);
       });
-      applyParsedNotice(parsed, '사진 OCR 인식');
+      if (parsed.extractedCount === 0) {
+        setError(
+          '결정문에서 사건번호·소재지·금액을 충분히 읽지 못했습니다. 선명한 사진이나 원본 PDF를 올리거나, 경매 사이트 텍스트 복사·붙여넣기를 이용해 주세요.'
+        );
+        return;
+      }
+      applyParsedNotice(
+        parsed,
+        fileBlob.type === 'application/pdf' || filename.toLowerCase().endsWith('.pdf')
+          ? 'PDF 결정문 분석'
+          : '사진 OCR 인식'
+      );
     } catch (err) {
       setError(
         err instanceof Error ? `결정문 인식 오류: ${err.message}` : '결정문 인식 중 오류가 발생했습니다.'
@@ -341,13 +359,13 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
   const handleNoticeFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    processNoticeBlob(file);
+    void processNoticeBlob(file, file.name);
     e.target.value = '';
   };
 
   const handleSampleNotice = async (kind: 'court_auction' | 'onbid_public') => {
     const sample = await generateSampleCaseNoticeBlob(kind);
-    await processNoticeBlob(sample.blob);
+    await processNoticeBlob(sample.blob, sample.filename);
   };
 
   const handleApplyAddressCourt = () => {
@@ -482,7 +500,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
                   <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
                     <Sparkles size={15} color="var(--secondary-text)" />
-                    사건 자동 입력 (탱크옥션 최적화 · 대법원 · 온비드)
+                    사건 자동 입력 (탱크·지지·굿옥션 · 대법원 · 온비드)
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button
@@ -501,7 +519,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                       onClick={() => setImportMode('ocr')}
                     >
                       <Camera size={13} />
-                      결정문 사진 OCR
+                      결정문 사진 · PDF
                     </button>
                   </div>
                 </div>
@@ -512,7 +530,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                       className="textarea"
                       rows={4}
                       style={{ minHeight: 92, fontSize: 13, lineHeight: 1.5 }}
-                      placeholder="탱크옥션(또는 대법원·온비드·지지옥션) 물건 상세 페이지 텍스트를 그대로 드래그해 붙여넣으세요. (예: 5억 2,000만원, 2026타경45821[1], 전용 84.92㎡ 등 자동 인식)"
+                      placeholder="경매 사이트(탱크옥션·지지옥션·굿옥션·대법원·온비드)에서 [사건번호 ~ 소재지 ~ 감정가·최저가·낙찰가·면적]까지 드래그 복사해 붙여넣으세요. (공백 라벨 '소 재 지 · 감 정 가' 및 지도 문구 자동 정리)"
                       value={pasteText}
                       onChange={(e) => setPasteText(e.target.value)}
                       onPaste={(e) => {
@@ -548,6 +566,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                           onClick={() => {
                             setPasteText('');
                             setOcrDoneMsg('');
+                            setLastParsed(null);
                           }}
                         >
                           지우기
@@ -558,7 +577,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                 ) : (
                   <div>
                     <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginBottom: 10 }}>
-                      종이 매각허가결정문이나 공매 매각결정통지서, 화면 캡처를 올리면 사건번호·주소·관할법원·금액·기한을 읽어옵니다.
+                      종이 매각허가결정문·공매 매각결정통지서 <strong>사진(JPG/PNG)</strong> 또는 대법원·온비드에서 내려받은 <strong>원본 PDF 파일</strong>을 올리면 사건번호·주소·관할법원·금액·기한을 자동으로 읽어옵니다.
                     </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <input
@@ -572,7 +591,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                       <input
                         ref={noticeFileRef}
                         type="file"
-                        accept="image/*"
+                        accept="image/*,.pdf,application/pdf"
                         style={{ display: 'none' }}
                         onChange={handleNoticeFile}
                       />
@@ -590,7 +609,7 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                         disabled={ocrRunning}
                         onClick={() => noticeFileRef.current?.click()}
                       >
-                        <Upload size={14} /> 사진 선택
+                        <Upload size={14} /> 사진 · PDF 파일 선택
                       </button>
                       <button
                         type="button"
@@ -622,9 +641,64 @@ export const CaseModal: React.FC<CaseModalProps> = ({ open, editingCase, onClose
                 )}
 
                 {ocrDoneMsg && !ocrRunning && (
-                  <div className="alert alert-success" style={{ marginTop: 12, marginBottom: 0, padding: '10px 14px' }}>
-                    <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-                    <span style={{ fontSize: 13 }}>{ocrDoneMsg}</span>
+                  <div
+                    className="alert alert-success"
+                    style={{ marginTop: 12, marginBottom: 0, padding: '10px 14px', flexDirection: 'column', gap: 8 }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+                      <span style={{ fontSize: 13, fontWeight: 600 }}>{ocrDoneMsg}</span>
+                    </div>
+
+                    {lastParsed && (
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                        {lastParsed.caseNumber && (
+                          <span className="tag tag-green" style={{ fontSize: 11 }}>사건번호 ✓ {lastParsed.caseNumber}</span>
+                        )}
+                        {lastParsed.courtName && (
+                          <span className="tag tag-green" style={{ fontSize: 11 }}>법원 ✓ {lastParsed.courtName}</span>
+                        )}
+                        {lastParsed.address && (
+                          <span className="tag tag-green" style={{ fontSize: 11 }}>
+                            소재지 ✓ {lastParsed.address.slice(0, 26)}{lastParsed.address.length > 26 ? '…' : ''}
+                          </span>
+                        )}
+                        {lastParsed.exclusiveAreaSqm && (
+                          <span className="tag tag-green" style={{ fontSize: 11 }}>면적 ✓ {lastParsed.exclusiveAreaSqm}㎡</span>
+                        )}
+                        {lastParsed.appraisalAmount > 0 ? (
+                          <span className="tag tag-green" style={{ fontSize: 11 }}>
+                            감정가 ✓ {formatKRW(lastParsed.appraisalAmount)}
+                          </span>
+                        ) : (
+                          <span className="tag tag-amber" style={{ fontSize: 11 }}>감정가 미포함 (아래 직접입력)</span>
+                        )}
+                        {lastParsed.winningBidAmount > 0 ? (
+                          <span className="tag tag-green" style={{ fontSize: 11 }}>
+                            낙찰가 ✓ {formatKRW(lastParsed.winningBidAmount)}
+                          </span>
+                        ) : (
+                          <span className="tag tag-amber" style={{ fontSize: 11 }}>
+                            낙찰가 미포함 (아래 직접입력)
+                          </span>
+                        )}
+                        {lastParsed.minimumBidAmount > 0 && lastParsed.winningBidAmount === 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                            onClick={() => {
+                              setWinningBidAmount(String(lastParsed.minimumBidAmount));
+                              if (!depositAmount) {
+                                setDepositAmount(String(Math.round(lastParsed.minimumBidAmount * 0.1)));
+                              }
+                            }}
+                          >
+                            최저가({formatKRW(lastParsed.minimumBidAmount)}) 임시 채우기
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
