@@ -251,6 +251,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           )}
         </div>
+        <p style={{ margin: '10px 0 0', fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+          💡 <strong>403 권한 오류가 날 때:</strong> 위 <strong>[Google Drive 연결 및 권한 허용]</strong> 버튼을 누른 뒤 Google 동의 팝업에서{' '}
+          <strong>&quot;☑ Google Drive 파일 보기, 수정, 생성 및 삭제&quot;</strong> 체크박스를 꼭 체크하고 <strong>[계속]</strong>을 눌러 주세요.
+        </p>
       </div>
 
       {/* Mobile Receipt Quick-Send & PWA App Install QR Code */}

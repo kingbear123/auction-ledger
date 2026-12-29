@@ -9,7 +9,7 @@ import {
 } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { clearAccessToken, setAccessToken } from '../services/googleAuth';
+import { clearAccessToken, setAccessToken, verifyDriveTokenHasScope } from '../services/googleAuth';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -101,6 +101,7 @@ export function isEmbeddedPreview(): boolean {
 export interface SignInOutcome {
   user: User | null;
   driveConnected: boolean;
+  driveScopeMissing?: boolean;
   needsExternalBrowser?: boolean;
   errorMessage?: string;
 }
@@ -116,18 +117,33 @@ export async function signInWithGoogle(options?: { requestDriveScope?: boolean }
   const provider = new GoogleAuthProvider();
   provider.addScope('https://www.googleapis.com/auth/drive.file');
   if (options?.requestDriveScope) {
-    provider.setCustomParameters({ prompt: 'consent' });
+    provider.setCustomParameters({ prompt: 'consent', include_granted_scopes: 'true' });
   }
 
   try {
     const result = await signInWithPopup(auth, provider);
     const cred = GoogleAuthProvider.credentialFromResult(result);
     if (cred?.accessToken) {
-      setAccessToken(cred.accessToken);
+      const hasDriveScope = await verifyDriveTokenHasScope(cred.accessToken);
+      if (hasDriveScope) {
+        setAccessToken(cred.accessToken);
+        return {
+          user: result.user,
+          driveConnected: true,
+        };
+      }
+      // User signed in but left the granular "Google Drive" checkbox unchecked
+      clearAccessToken();
+      return {
+        user: result.user,
+        driveConnected: false,
+        driveScopeMissing: true,
+      };
     }
     return {
       user: result.user,
-      driveConnected: Boolean(cred?.accessToken),
+      driveConnected: false,
+      driveScopeMissing: Boolean(options?.requestDriveScope),
     };
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code || '';

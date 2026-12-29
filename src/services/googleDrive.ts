@@ -1,6 +1,12 @@
 import type { AuctionCase, BusinessEntity, DocCategory } from '../types/domain';
 import { ASSET_TYPE_LABELS, getDriveSubfolderForCategory } from '../lib/taxBookkeepingEngine';
-import { clearAccessToken, fetchWorkspaceApi, getAccessToken } from './googleAuth';
+import {
+  clearAccessToken,
+  DRIVE_SCOPE_MISSING_MESSAGE,
+  fetchWorkspaceApi,
+  getAccessToken,
+  isInsufficientDriveScopeError,
+} from './googleAuth';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API =
@@ -144,7 +150,12 @@ async function multipartUpload(
   }
 
   if (!res.ok) {
-    throw new Error(`Google Drive 업로드 실패 (${res.status}): ${(await res.text()) || res.statusText}`);
+    const errText = (await res.text()) || res.statusText;
+    if (isInsufficientDriveScopeError(res.status, errText)) {
+      clearAccessToken();
+      throw new Error(DRIVE_SCOPE_MISSING_MESSAGE);
+    }
+    throw new Error(`Google Drive 업로드 실패 (${res.status}): ${errText}`);
   }
   return (await res.json()) as DriveUploadResult;
 }
@@ -238,6 +249,11 @@ export async function downloadDriveFileAsDataUrl(
     throw new Error('Google Drive 인증이 만료되었습니다. Google Drive에 다시 연결한 뒤 영수증을 열어 주세요.');
   }
   if (!res.ok) {
+    const errText = (await res.text().catch(() => '')) || res.statusText;
+    if (isInsufficientDriveScopeError(res.status, errText)) {
+      clearAccessToken();
+      throw new Error(DRIVE_SCOPE_MISSING_MESSAGE);
+    }
     throw new Error(`Google Drive 영수증 불러오기 실패 (${res.status})`);
   }
 

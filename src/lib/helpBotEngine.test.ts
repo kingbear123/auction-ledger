@@ -37,6 +37,13 @@ describe('HelpBot Error Tracker & Smart Diagnostic Engine', () => {
     const popupDiag = diagnoseAppError({ source: 'auth', code: 'auth/popup-blocked', message: 'popup-blocked' });
     expect(popupDiag.title).toContain('팝업');
 
+    const driveScopeDiag = diagnoseAppError({
+      source: 'banner',
+      message: 'Google Drive API 오류 (403): Request had insufficient authentication scopes. insufficientPermissions',
+    });
+    expect(driveScopeDiag.title).toContain('체크박스');
+    expect(driveScopeDiag.steps.some((s) => s.includes('체크박스'))).toBe(true);
+
     const driveDiag = diagnoseAppError({ source: 'drive', message: 'Google Drive HTTP 401 unauthorized' });
     expect(driveDiag.title).toContain('Drive');
     expect(driveDiag.actions.some((a) => a.type === 'navigate' && a.tab === 'settings')).toBe(true);

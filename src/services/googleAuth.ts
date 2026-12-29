@@ -144,6 +144,39 @@ export async function getAccessToken(
   return inFlightRequest;
 }
 
+/** Verify via Google tokeninfo whether an access token actually includes the drive.file scope */
+export async function verifyDriveTokenHasScope(token: string): Promise<boolean> {
+  if (!token) return false;
+  try {
+    const res = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(token)}`
+    );
+    if (!res.ok) return false;
+    const data = (await res.json()) as { scope?: string };
+    const scopes = String(data.scope || '').split(/\s+/);
+    return (
+      scopes.includes('https://www.googleapis.com/auth/drive.file') ||
+      scopes.includes('https://www.googleapis.com/auth/drive')
+    );
+  } catch {
+    // Network/CORS fallback: allow caller to proceed and let Drive API validate
+    return true;
+  }
+}
+
+export function isInsufficientDriveScopeError(status: number, bodyText: string): boolean {
+  if (status !== 403) return false;
+  const hay = (bodyText || '').toLowerCase();
+  return (
+    hay.includes('insufficientpermissions') ||
+    hay.includes('insufficient authentication scopes') ||
+    hay.includes('access_token_scope_insufficient')
+  );
+}
+
+export const DRIVE_SCOPE_MISSING_MESSAGE =
+  'Google Drive 세부 권한이 허용되지 않았습니다 (403). [사업자 · 설정]에서 [Google Drive 연결 및 권한 허용]을 다시 누른 뒤, Google 동의 화면의 "Google Drive 파일 보기, 수정, 생성 및 삭제" 체크박스(☑)를 반드시 체크하고 [계속]을 눌러 주세요.';
+
 export async function fetchWorkspaceApi<T = unknown>(
   url: string,
   init: RequestInit = {},
@@ -162,7 +195,12 @@ export async function fetchWorkspaceApi<T = unknown>(
     throw new Error('401 Unauthorized: Google Drive 인증이 만료되었습니다. 다시 연결해 주세요.');
   }
   if (!res.ok) {
-    throw new Error(`Google Drive API 오류 (${res.status}): ${(await res.text()) || res.statusText}`);
+    const errText = (await res.text()) || res.statusText;
+    if (isInsufficientDriveScopeError(res.status, errText)) {
+      clearAccessToken();
+      throw new Error(DRIVE_SCOPE_MISSING_MESSAGE);
+    }
+    throw new Error(`Google Drive API 오류 (${res.status}): ${errText}`);
   }
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }

@@ -94,13 +94,32 @@ export function diagnoseAppError(error: Pick<RecordedAppError, 'message' | 'code
     };
   }
 
+  if (
+    hay.includes('insufficientpermissions') ||
+    hay.includes('insufficient authentication scopes') ||
+    hay.includes('access_token_scope_insufficient') ||
+    hay.includes('세부 권한이 허용되지 않았습니다')
+  ) {
+    return {
+      title: 'Google Drive 권한 체크박스 미선택 (403)',
+      cause:
+        'Google 로그인은 완료되었지만, 권한 동의 팝업에서 [Google Drive 파일 보기, 수정, 생성 및 삭제] 체크박스를 체크하지 않고 [계속]을 눌러 드라이브 권한이 빠진 상태입니다.',
+      steps: [
+        '[사업자 설정] 탭에서 [Google Drive 연결 및 권한 허용] 버튼을 다시 눌러 주세요.',
+        'Google 동의 팝업이 열리면 "Google Drive 파일 보기, 수정, 생성 및 삭제" 옆 체크박스(☑)를 반드시 체크한 뒤 [계속]을 눌러 주세요.',
+        '권한 허용이 완료되면 전용 폴더 생성 및 영수증 업로드가 즉시 정상 작동합니다.',
+      ],
+      actions: [{ type: 'navigate', tab: 'settings', label: 'Google Drive 권한 다시 허용하기' }],
+    };
+  }
+
   if (hay.includes('drive') || hay.includes('드라이브') || hay.includes('401') || hay.includes('403')) {
     return {
       title: 'Google Drive 접근 권한 만료 또는 미연동',
       cause: 'Google Drive 연동 토큰(약 1시간 유효)이 만료되었거나 권한 동의가 완료되지 않았습니다.',
       steps: [
         '[사업자 설정] 탭에서 [Google Drive 연동하기] 버튼을 다시 눌러 권한을 갱신해 주세요.',
-        '저장된 장부 데이터는 안전하게 남아 있으므로 권한 갱신 후 바로 업로드할 수 있습니다.',
+        'Google 동의 화면에서 "Google Drive 파일 보기, 수정, 생성 및 삭제" 체크박스(☑)가 체크되어 있는지 꼭 확인해 주세요.',
       ],
       actions: [{ type: 'navigate', tab: 'settings', label: 'Google Drive 재연결' }],
     };

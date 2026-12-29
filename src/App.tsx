@@ -517,14 +517,29 @@ export function App() {
     };
   }, [activeBusiness, profile]);
 
-  const ensureSignedIn = async (requestDriveScope = false): Promise<User | null> => {
-    if (auth.currentUser && (!requestDriveScope || hasValidAccessToken())) {
+  const ensureSignedIn = async (
+    requestDriveScope = false,
+    forceReconsent = false
+  ): Promise<User | null> => {
+    if (!forceReconsent && auth.currentUser && (!requestDriveScope || hasValidAccessToken())) {
       return auth.currentUser;
+    }
+    if (forceReconsent) {
+      clearAccessToken();
+      setDriveConnected(false);
     }
     setAuthNotice(null);
     const outcome = await signInWithGoogle({ requestDriveScope });
     if (outcome.user) {
-      setDriveConnected(outcome.driveConnected || hasValidAccessToken());
+      const hasDrive = outcome.driveConnected || hasValidAccessToken();
+      setDriveConnected(hasDrive);
+      if (outcome.driveScopeMissing && requestDriveScope) {
+        setBanner({
+          type: 'danger',
+          text: 'Google 로그인은 되었지만 Google Drive 권한 체크박스(☑)가 선택되지 않았습니다. [Google Drive 연결 및 권한 허용]을 다시 누른 뒤 "Google Drive 파일 보기, 수정, 생성 및 삭제" 항목을 체크하고 [계속]을 눌러 주세요.',
+        });
+        return null;
+      }
       return outcome.user;
     }
     setAuthNotice({
@@ -534,14 +549,18 @@ export function App() {
     return null;
   };
 
-  const handleSignInClick = async (requestDriveScope = false) => {
-    const signed = await ensureSignedIn(requestDriveScope);
+  const handleSignInClick = async (requestDriveScope = false, forceReconsent = false) => {
+    const signed = await ensureSignedIn(requestDriveScope, forceReconsent);
     if (signed) {
+      const hasDrive = hasValidAccessToken();
+      setDriveConnected(hasDrive);
       setBanner({
         type: 'success',
         text: requestDriveScope
-          ? 'Google 계정 및 Google Drive 권한이 연결되었습니다.'
-          : `${signed.displayName || signed.email} 계정으로 로그인되었습니다.`,
+          ? 'Google 계정 및 Google Drive 권한이 정상 연결되었습니다.'
+          : hasDrive
+            ? `${signed.displayName || signed.email} 계정(Google Drive 포함)으로 로그인되었습니다.`
+            : `${signed.displayName || signed.email} 계정으로 로그인되었습니다. (Drive 보관 시 설정에서 권한 허용 가능)`,
       });
     }
   };
@@ -1785,6 +1804,7 @@ export function App() {
       });
       setPendingDriveAction(null);
     } finally {
+      setDriveConnected(hasValidAccessToken());
       setDriveActionBusy(false);
     }
   };
@@ -3077,7 +3097,7 @@ export function App() {
                 }}
                 onCreateDriveFolderForBusiness={handleCreateDriveFolderForActiveBusiness}
                 onConnectDrive={async () => {
-                  await handleSignInClick(true);
+                  await handleSignInClick(true, true);
                 }}
                 onOpenLegal={(tab) => setLegalModal({ open: true, tab })}
                 onSignOut={() => (demoMode ? exitDemoMode() : signOutUser())}
