@@ -81,7 +81,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'businessType', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerId', 'businessType', 'businessName', 'ownerName',
-          'bizRegNo', 'driveRootFolderId', 'updatedAt'
+          'bizRegNo', 'driveRootFolderId', 'accountingConfig', 'updatedAt'
         ])
         && isValidStr(data.ownerId, 1, 128)
         && data.businessType in ['general', 'simplified', 'exempt', 'corporate', 'corporate_exempt', 'individual']
@@ -89,7 +89,16 @@ service cloud.firestore {
         && isOptionalStr(data, 'ownerName', 80)
         && isOptionalStr(data, 'bizRegNo', 20)
         && isOptionalStr(data, 'driveRootFolderId', 200)
+        && (!('accountingConfig' in data) || isValidAccountingConfig(data.accountingConfig))
         && isValidStr(data.updatedAt, 10, 40);
+    }
+
+    function isValidDepreciationConfig(dep) {
+      return dep is map
+        && dep.keys().hasOnly(['enabled', 'buildingRatioPct', 'usefulLifeYears'])
+        && (!('enabled' in dep) || dep.enabled is bool)
+        && (!('buildingRatioPct' in dep) || (dep.buildingRatioPct is number && dep.buildingRatioPct >= 10 && dep.buildingRatioPct <= 100))
+        && (!('usefulLifeYears' in dep) || (dep.usefulLifeYears is number && dep.usefulLifeYears >= 5 && dep.usefulLifeYears <= 60));
     }
 
     function isValidAccountingConfig(cfg) {
@@ -98,7 +107,7 @@ service cloud.firestore {
           'priorYearRevenue', 'openingCashBank', 'openingInventory',
           'openingRealEstate', 'openingLoans', 'openingDeposits',
           'loanBorrowings', 'loanRepayments', 'ownerContributions',
-          'ownerDrawings', 'taxAdjustments'
+          'ownerDrawings', 'taxAdjustments', 'depreciationConfig'
         ])
         && (!('priorYearRevenue' in cfg) || isValidMoney(cfg.priorYearRevenue))
         && (!('openingCashBank' in cfg) || isValidMoney(cfg.openingCashBank))
@@ -110,7 +119,8 @@ service cloud.firestore {
         && (!('loanRepayments' in cfg) || isValidMoney(cfg.loanRepayments))
         && (!('ownerContributions' in cfg) || isValidMoney(cfg.ownerContributions))
         && (!('ownerDrawings' in cfg) || isValidMoney(cfg.ownerDrawings))
-        && (!('taxAdjustments' in cfg) || (cfg.taxAdjustments is list && cfg.taxAdjustments.size() <= 30));
+        && (!('taxAdjustments' in cfg) || (cfg.taxAdjustments is list && cfg.taxAdjustments.size() <= 30))
+        && (!('depreciationConfig' in cfg) || isValidDepreciationConfig(cfg.depreciationConfig));
     }
 
     function isValidBusinessEntity(data) {
@@ -138,8 +148,9 @@ service cloud.firestore {
       return m is map
         && m.keys().hasOnly([
           'saleType', 'appraisalAmount', 'address', 'propertySubtype',
-          'exclusiveAreaSqm', 'acquisitionPurpose', 'plateNumber',
-          'modelYear', 'vin', 'isNonBusinessPassengerCar',
+          'exclusiveAreaSqm', 'acquisitionPurpose',
+          'officialPrice', 'isRegulatedArea', 'zongbuExcluded', 'ownershipSharePct',
+          'plateNumber', 'modelYear', 'vin', 'isNonBusinessPassengerCar',
           'itemDescription', 'quantity', 'storageLocation'
         ])
         && (!('saleType' in m) || m.saleType in ['auction', 'public_sale', 'general_sale'])
@@ -148,6 +159,10 @@ service cloud.firestore {
         && (!('propertySubtype' in m) || m.propertySubtype in ['apartment', 'villa', 'officetel', 'commercial', 'land', 'other'])
         && (!('exclusiveAreaSqm' in m) || (m.exclusiveAreaSqm is number && m.exclusiveAreaSqm >= 0 && m.exclusiveAreaSqm <= 1000000))
         && (!('acquisitionPurpose' in m) || m.acquisitionPurpose in ['trading', 'rental', 'self_use'])
+        && (!('officialPrice' in m) || isValidMoney(m.officialPrice))
+        && (!('isRegulatedArea' in m) || m.isRegulatedArea is bool)
+        && (!('zongbuExcluded' in m) || m.zongbuExcluded is bool)
+        && (!('ownershipSharePct' in m) || (m.ownershipSharePct is number && m.ownershipSharePct >= 1 && m.ownershipSharePct <= 100))
         && isOptionalStr(m, 'plateNumber', 30)
         && isOptionalStr(m, 'modelYear', 30)
         && isOptionalStr(m, 'vin', 40)
