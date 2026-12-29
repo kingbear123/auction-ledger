@@ -432,7 +432,7 @@ export const CaseDetailView: React.FC<CaseDetailViewProps> = ({
                   </div>
                 )}
                 <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 8 }}>
-                  {d.blobId && (
+                  {(d.blobId || d.driveFileId) && (
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"

@@ -603,6 +603,39 @@ export const UserGuidePage: React.FC<UserGuidePageProps> = ({
         </div>
       </section>
 
+      {/* Free-Release Disclaimer & Privacy Summary */}
+      <section
+        className="card"
+        style={{
+          background: '#FFFBEB',
+          border: '1px solid #FDE68A',
+          padding: '16px 18px',
+        }}
+      >
+        <h3 style={{ margin: '0 0 8px', fontSize: 14.5, color: '#92400E' }}>
+          ⚖️ 이용 전 꼭 확인하세요 (무료 배포 버전 면책 · 개인정보 안내)
+        </h3>
+        <ul
+          style={{
+            margin: 0,
+            paddingLeft: 18,
+            fontSize: 12.5,
+            color: '#78350F',
+            lineHeight: 1.7,
+          }}
+        >
+          <li>
+            <strong>자가 기장 보조 도구:</strong> 본 서비스는 세무사법에 따른 세무대리가 아니며, 자동 분류·OCR·세액 계산·국세청 서식 PDF는 최종 검수 후 납세자 본인이 홈택스·위택스에 직접 신고·납부해야 합니다.
+          </li>
+          <li>
+            <strong>영수증 이미지 비저장 원칙:</strong> 영수증·고지서 이미지는 이 사이트 서버/DB에 저장되지 않고 브라우저에서 OCR 읽기만 수행한 뒤, 로그인한 이용자 본인의 Google Drive 전용 폴더(<code>/부동산장부_아카이브</code>)에만 보관됩니다.
+          </li>
+          <li>
+            <strong>법정 5년 증빙 보관 &amp; 백업:</strong> 적격증빙 원본의 5년 보관 의무와 정기 엑셀/PDF 백업 책임은 이용자 본인에게 있습니다.
+          </li>
+        </ul>
+      </section>
+
       {/* Bottom CTA */}
       {standalone && (
         <div

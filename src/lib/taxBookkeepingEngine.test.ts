@@ -1071,6 +1071,126 @@ describe('Korean Tax Bookkeeping & Double-Entry Accounting Engine', () => {
     };
     expect(evaluateBookkeepingObligation(zeroRevCorp, 0, 'auto', [tradingCase]).regime).toBe('double_entry');
   });
+
+  test('L-7 (장부 사례 7): 보유 건물 감가상각비 체크박스 OFF/ON — 임대건물만 정액법 상각(토지·매매용 제외) 및 Dr 818 / Cr 203 대차 1:1 일치', () => {
+    const rentalBldg: AuctionCase = {
+      ...biz1Cases[0],
+      id: 'l7-rental-bldg',
+      caseNumber: '2025타경70001',
+      title: '분당 임대 상가 건물',
+      status: 'holding',
+      balanceDueDate: '2025-05-01',
+      winningBidAmount: 400_000_000,
+      metadata: {
+        ...biz1Cases[0].metadata,
+        propertySubtype: 'commercial',
+        acquisitionPurpose: 'rental',
+      },
+    };
+    const landPlot: AuctionCase = {
+      ...biz1Cases[0],
+      id: 'l7-land',
+      caseNumber: '2025타경70002',
+      title: '용인 나대지 토지',
+      status: 'holding',
+      balanceDueDate: '2025-03-01',
+      winningBidAmount: 200_000_000,
+      metadata: {
+        ...biz1Cases[0].metadata,
+        propertySubtype: 'land',
+        acquisitionPurpose: 'rental',
+      },
+    };
+    const tradingApt: AuctionCase = {
+      ...biz1Cases[0],
+      id: 'l7-trading-apt',
+      caseNumber: '2026타경70003',
+      title: '수원 매매용 재고 아파트',
+      status: 'holding',
+      balanceDueDate: '2026-01-15',
+      winningBidAmount: 300_000_000,
+      metadata: {
+        ...biz1Cases[0].metadata,
+        propertySubtype: 'apartment',
+        acquisitionPurpose: 'trading',
+      },
+    };
+
+    const sampleEntries: LedgerEntry[] = [
+      {
+        ...biz1Entries[0],
+        id: 'l7-ent-1',
+        caseId: rentalBldg.id,
+        transactionDate: '2026-01-10',
+        ledgerSection: 'fixed_asset',
+        auctionCategory: '낙찰가/잔금',
+        supplyAmount: 400_000_000,
+        vatAmount: 0,
+        totalAmount: 400_000_000,
+        isVatDeductible: false,
+      },
+      {
+        ...biz1Entries[0],
+        id: 'l7-ent-2',
+        caseId: rentalBldg.id,
+        transactionDate: '2026-06-15',
+        ledgerSection: 'income',
+        auctionCategory: '월세·임대료 수입',
+        supplyAmount: 24_000_000,
+        vatAmount: 0,
+        totalAmount: 24_000_000,
+        isVatDeductible: false,
+      },
+    ];
+    const cases3 = [rentalBldg, landPlot, tradingApt];
+
+    // 1) OFF (default): depreciation = 0
+    const offCfg = normalizeAccountingConfig({
+      depreciationConfig: { enabled: false, buildingRatioPct: 60, usefulLifeYears: 40 },
+    });
+    const dblOff = buildDoubleEntryPackage(sampleEntries, cases3, sampleEntries, offCfg);
+    expect(dblOff.depreciationSchedule.enabled).toBe(false);
+    expect(dblOff.depreciationSchedule.totalDepreciation).toBe(0);
+    // Preview still knows 4억 * 60% / 40년 = 6,000,000원!
+    expect(dblOff.depreciationSchedule.previewTotalDepreciation).toBe(6_000_000);
+    expect(dblOff.depreciationSchedule.items.length).toBe(1); // Only rentalBldg (excludes land & trading!)
+
+    // 2) ON: 4억 * 60% = 2.4억 / 40년 = 6,000,000원 -> Dr 818 / Cr 203 balanced 1:1!
+    const onCfg = normalizeAccountingConfig({
+      depreciationConfig: { enabled: true, buildingRatioPct: 60, usefulLifeYears: 40 },
+    });
+    const dblOn = buildDoubleEntryPackage(sampleEntries, cases3, sampleEntries, onCfg);
+    expect(dblOn.depreciationSchedule.enabled).toBe(true);
+    expect(dblOn.depreciationSchedule.totalDepreciation).toBe(6_000_000);
+    expect(dblOn.isBalanced).toBe(true);
+    expect(dblOn.totalDebit).toBe(dblOn.totalCredit);
+    expect(dblOn.balanceSheet.isEndingBsBalanced).toBe(true);
+
+    // IS has 818 감가상각비 (NTS code 35) and netIncome drops by exactly 6,000,000
+    const depIsLine = dblOn.incomeStatement.lines.find((l) => l.accountCode === '818');
+    expect(depIsLine).toBeTruthy();
+    expect(depIsLine!.ntsCode).toBe('35');
+    expect(depIsLine!.amount).toBe(6_000_000);
+    expect(dblOn.incomeStatement.netIncome).toBe(dblOff.incomeStatement.netIncome - 6_000_000);
+
+    // BS has 203 감가상각누계액(건물) (-6,000,000 contra-asset under NTS code 40)
+    const depBsLine = dblOn.balanceSheet.lines.find((l) => l.accountCode === '203');
+    expect(depBsLine).toBeTruthy();
+    expect(depBsLine!.ntsCode).toBe('40');
+    expect(depBsLine!.endingAmount).toBe(-6_000_000);
+
+    // SelfFilingSummary also reflects 6,000,000 when profile.accountingConfig.depreciationConfig.enabled = true
+    const sumOff = buildSelfFilingSummary(sampleEntries, cases3, sampleEntries, {
+      ...biz1Profile,
+      accountingConfig: offCfg,
+    });
+    const sumOn = buildSelfFilingSummary(sampleEntries, cases3, sampleEntries, {
+      ...biz1Profile,
+      accountingConfig: onCfg,
+    });
+    expect(sumOn.totalExpenseTaxBook).toBe(sumOff.totalExpenseTaxBook + 6_000_000);
+    expect(sumOn.operatingNetIncome).toBe(sumOff.operatingNetIncome - 6_000_000);
+  });
 });
 
 

@@ -14,6 +14,7 @@ import {
 } from './taxBookkeepingEngine';
 
 export type StatementKind = 'bank' | 'card';
+export type BusinessRelevance = 'high' | 'review' | 'personal_likely';
 
 export interface ParsedStatementRow {
   rowId: string;
@@ -39,6 +40,11 @@ export interface ParsedStatementRow {
   isCancelled: boolean;
   isDuplicate: boolean;
   duplicateReason?: string;
+  businessRelevance: BusinessRelevance;
+  relevanceReason: string;
+  debitAccountLabel: string;
+  creditAccountLabel: string;
+  vatAccountLabel: string;
   confidenceNote?: string;
   selected: boolean;
   memo: string;
@@ -769,6 +775,169 @@ function findDuplicateEntry(
   return null;
 }
 
+const STRONG_REAL_ESTATE_BUSINESS_RE =
+  /(취득세|등록세|등록면허세|지방교육세|농어촌특별세|위택스|wetax|이택스|etax|법무사|등기소|소유권이전|등기비|국민주택채권|주택채권|인지대|명도|강제집행|집행관|인도명령|체납관리비|샷시|샤시|보일러|배관|방수|창호|확장공사|난방공사|싱크대|설비공사|리모델링|인테리어|건축자재|도배|장판|입주청소|준공청소|철물|조명|도어락|수선|대출이자|경락잔금|주택담보|주담대|근저당|재산세|종부세|종합부동산세|화재보험|관리비|한전|한국전력|도시가스|수도요금|공인중개|중개보수|중개수수료|복비|법원경매|매각대금|낙찰|온비드|캠코|월세|임대료|보증금|전세금|임대보증|계약금|중도금|선수금|매도대금|양도|배당금|공탁금|임장|현장소모품|임대홍보|현수막|세무사|세무법인|홈택스|구청세입|시청세입)/i;
+
+const PERSONAL_NON_BUSINESS_RE =
+  /(배달의민족|배민|쿠팡이츠|요기요|스타벅스|투썸플레이스|이디야|메가커피|컴포즈커피|빽다방|할리스|커피빈|폴바셋|카페|gs25|세븐일레븐|이마트24|미니스톱|씨유편의점|편의점|\bcu\b|올리브영|미용실|헤어살롱|네일아트|피부과|성형외과|치과|한의원|의원|병원|약국|학원|유치원|어린이집|cgv|롯데시네마|메가박스|넷플릭스|유튜브프리미엄|디즈니플러스|스포티파이|멜론|골프장|스크린골프|백화점|면세점|아울렛|유니클로|자라|무신사|치킨|피자|맥도날드|버거킹|롯데리아|호프|포차|주점|노래방|키즈카페|헬스장|필라테스|개인용돈|생활비|가족송금|용돈|여행사|항공권|호텔|펜션|리조트|식비)/i;
+
+/** Evaluate whether a bank/card line belongs to the real-estate business vs likely personal/household spending */
+export function evaluateBusinessRelevance(params: {
+  flow: TransactionFlow;
+  auctionCategory: string;
+  text: string;
+}): { relevance: BusinessRelevance; reason: string } {
+  const { flow, auctionCategory, text } = params;
+  const isStrongBusinessText = STRONG_REAL_ESTATE_BUSINESS_RE.test(text);
+  const isPersonalText = PERSONAL_NON_BUSINESS_RE.test(text);
+
+  if (flow === 'income') {
+    if (auctionCategory !== '이자·환급·기타수입' || isStrongBusinessText) {
+      return { relevance: 'high', reason: '부동산 사업 수입 자동 확인' };
+    }
+    if (isPersonalText) {
+      return { relevance: 'personal_likely', reason: '개인·가족 입금 의심 (사업 무관 자동 제외)' };
+    }
+    return { relevance: 'review', reason: '사업 관련 입금 여부 직접 확인 필요' };
+  }
+
+  if (isStrongBusinessText) {
+    return { relevance: 'high', reason: '부동산 사업 관련 거래 자동 확인' };
+  }
+  if (isPersonalText) {
+    return { relevance: 'personal_likely', reason: '개인·가사 지출 의심 (사업 무관 자동 제외)' };
+  }
+  if (auctionCategory !== '기타비용') {
+    return { relevance: 'high', reason: '부동산 사업 경비·취득원가 자동 확인' };
+  }
+  return { relevance: 'review', reason: '사업 관련성 직접 확인 필요' };
+}
+
+function fmtWonPreview(amount: number): string {
+  return `${Math.round(Math.max(0, amount)).toLocaleString('ko-KR')}원`;
+}
+
+/** Build exact Korean double-entry debit/credit account preview matching buildDoubleEntryPackage */
+export function buildStatementJournalPreview(params: {
+  flow: TransactionFlow;
+  ledgerSection: LedgerSection;
+  auctionCategory: string;
+  paymentMethod: PaymentMethod;
+  totalAmount: number;
+  supplyAmount: number;
+  vatAmount: number;
+  isVatDeductible: boolean;
+  targetCase?: AuctionCase;
+}): { debitAccountLabel: string; creditAccountLabel: string; vatAccountLabel: string } {
+  const {
+    flow,
+    ledgerSection,
+    auctionCategory,
+    paymentMethod,
+    totalAmount,
+    supplyAmount,
+    vatAmount,
+    isVatDeductible,
+    targetCase,
+  } = params;
+
+  const settlement =
+    paymentMethod === 'cash'
+      ? '101 현금'
+      : paymentMethod === 'card'
+        ? flow === 'income'
+          ? '108 외상매출금(카드)'
+          : '253 미지급금(신용카드)'
+        : '103 보통예금';
+
+  if (flow === 'income' || ledgerSection === 'income') {
+    let creditAcct = '401 매출(자산매도·양도수익)';
+    switch (auctionCategory) {
+      case '계약금·중도금 수령':
+        creditAcct = '259 선수금(매도계약금·중도금)';
+        break;
+      case '임대보증금 수령':
+      case '보증금·간주임대료':
+        creditAcct = '295 임대보증금';
+        break;
+      case '간주임대료 정산':
+        creditAcct = '413 간주임대료수입';
+        break;
+      case '월세·임대료 수입':
+        creditAcct = '411 임대료수입';
+        break;
+      case '관리비·공과금 정산수입':
+        creditAcct = '412 관리비정산수입';
+        break;
+      case '배당금·공탁금 수령':
+        creditAcct = '903 배당·채권회수수익';
+        break;
+      case '위약금·보상금':
+        creditAcct = '930 잡이익(위약금·보상금)';
+        break;
+      case '이자·환급·기타수입':
+        creditAcct = '901 이자·환급수익';
+        break;
+      default:
+        creditAcct = '401 매출(자산매도·양도수익)';
+        break;
+    }
+
+    const baseAmt = vatAmount > 0 ? supplyAmount : totalAmount;
+    return {
+      debitAccountLabel: `${settlement} ${fmtWonPreview(totalAmount)}`,
+      creditAccountLabel: `${creditAcct} ${fmtWonPreview(baseAmt)}`,
+      vatAccountLabel: vatAmount > 0 ? `대변 255 부가세예수금 ${fmtWonPreview(vatAmount)}` : '',
+    };
+  }
+
+  let debitAcct = '839 기타판매비와관리비';
+  if (ledgerSection === 'fixed_asset') {
+    if (targetCase?.assetType === 'vehicle') {
+      debitAcct = '208 차량운반구';
+    } else if (targetCase?.assetType === 'movable' || targetCase?.assetType === 'other') {
+      debitAcct = '147 상품·동산자산';
+    } else if (targetCase?.metadata.acquisitionPurpose === 'trading') {
+      debitAcct = '146 판매용부동산(재고자산)';
+    } else if (targetCase?.metadata.propertySubtype === 'land') {
+      debitAcct = '201 토지';
+    } else {
+      debitAcct = '202 건물·부동산';
+    }
+  } else {
+    switch (auctionCategory) {
+      case '수익적지출(수선)':
+        debitAcct = '820 수선비';
+        break;
+      case '대출이자':
+        debitAcct = '931 이자비용';
+        break;
+      case '보유관리·보험':
+        debitAcct = '817 세금과공과·보험·관리비';
+        break;
+      case '중개보수':
+      case '취득 중개보수':
+        debitAcct = '831 지급수수료(중개보수)';
+        break;
+      case '체납관리비':
+        debitAcct = '821 관리비대납비용';
+        break;
+      default:
+        debitAcct = '839 기타판매비와관리비';
+        break;
+    }
+  }
+
+  const deductibleVat = isVatDeductible && vatAmount > 0 ? vatAmount : 0;
+  const debitBaseAmt = deductibleVat > 0 ? supplyAmount : totalAmount;
+
+  return {
+    debitAccountLabel: `${debitAcct} ${fmtWonPreview(debitBaseAmt)}`,
+    creditAccountLabel: `${settlement} ${fmtWonPreview(totalAmount)}`,
+    vatAccountLabel: deductibleVat > 0 ? `차변 135 부가세대급금 ${fmtWonPreview(deductibleVat)}` : '',
+  };
+}
+
 /** Recompute tax fields when user edits category / flow / caseId in the import preview table */
 export function reclassifyStatementRow(
   row: ParsedStatementRow,
@@ -797,6 +966,23 @@ export function reclassifyStatementRow(
     profile
   );
 
+  const journalPreview = buildStatementJournalPreview({
+    flow: nextFlow,
+    ledgerSection: cls.ledgerSection,
+    auctionCategory: cls.auctionCategory,
+    paymentMethod: nextPaymentMethod,
+    totalAmount: row.totalAmount,
+    supplyAmount: nextSupply,
+    vatAmount: nextVat,
+    isVatDeductible: cls.isVatDeductible,
+    targetCase,
+  });
+
+  const nextRelevance =
+    patch.auctionCategory && cls.auctionCategory !== '기타비용' && cls.auctionCategory !== '이자·환급·기타수입'
+      ? { relevance: 'high' as BusinessRelevance, reason: '사용자 세무항목 직접 지정' }
+      : { relevance: row.businessRelevance, reason: row.relevanceReason };
+
   return {
     ...row,
     flow: nextFlow,
@@ -810,6 +996,9 @@ export function reclassifyStatementRow(
     expenditureNature: cls.expenditureNature,
     isVatDeductible: cls.isVatDeductible,
     warningFlags: cls.warningFlags,
+    businessRelevance: nextRelevance.relevance,
+    relevanceReason: nextRelevance.reason,
+    ...journalPreview,
   };
 }
 
@@ -1003,15 +1192,23 @@ export async function parseBankCardStatementFile(
         ? `${counterpartyName} (${descriptionParts.join(' · ')})`
         : counterpartyName;
 
-    const auto = autoClassifyStatementText(
+    const combinedText = `${counterpartyName} ${rawDesc} ${rawExtra} ${rawFlowType}`;
+    const auto = autoClassifyStatementText(flow, combinedText, statementKind);
+
+    const relevanceEval = evaluateBusinessRelevance({
       flow,
-      `${counterpartyName} ${rawDesc} ${rawExtra} ${rawFlowType}`,
-      statementKind
-    );
+      auctionCategory: auto.auctionCategory,
+      text: combinedText,
+    });
+
+    const effectiveCategory =
+      relevanceEval.relevance === 'personal_likely' && flow === 'expense'
+        ? '기타비용'
+        : auto.auctionCategory;
 
     const cls = classifyAuctionExpense(
       {
-        auctionCategory: auto.auctionCategory,
+        auctionCategory: effectiveCategory,
         totalAmount,
         vatAmount,
         evidenceType: auto.evidenceType,
@@ -1032,11 +1229,25 @@ export async function parseBankCardStatementFile(
     );
 
     const hometaxNonDeductible = /불공제|공제제외/.test(rawStatus);
+    const effectiveVatDeductible = hometaxNonDeductible ? false : cls.isVatDeductible;
     const confidenceNote = hometaxNonDeductible
       ? `${auto.confidenceNote} · 홈택스 불공제 표시`
       : auto.confidenceNote;
 
-    const selected = !isCancelled && !dup;
+    const journalPreview = buildStatementJournalPreview({
+      flow,
+      ledgerSection: cls.ledgerSection,
+      auctionCategory: cls.auctionCategory,
+      paymentMethod: auto.paymentMethod,
+      totalAmount,
+      supplyAmount,
+      vatAmount,
+      isVatDeductible: effectiveVatDeductible,
+      targetCase,
+    });
+
+    // Auto-exclude cancelled, duplicate, AND likely personal/non-business rows
+    const selected = !isCancelled && !dup && relevanceEval.relevance !== 'personal_likely';
 
     parsedRows.push({
       rowId: `stmt-${r}-${isoDate}-${totalAmount}`,
@@ -1056,12 +1267,15 @@ export async function parseBankCardStatementFile(
       auctionCategory: cls.auctionCategory,
       ledgerSection: cls.ledgerSection,
       expenditureNature: cls.expenditureNature,
-      isVatDeductible: hometaxNonDeductible ? false : cls.isVatDeductible,
+      isVatDeductible: effectiveVatDeductible,
       warningFlags: cls.warningFlags,
       caseId: opts.defaultCaseId,
       isCancelled,
       isDuplicate: Boolean(dup),
       duplicateReason: dup ? `기존 장부 ${dup.evidenceCode} (${dup.transactionDate})와 날짜·금액·거래처 중복` : undefined,
+      businessRelevance: relevanceEval.relevance,
+      relevanceReason: relevanceEval.reason,
+      ...journalPreview,
       confidenceNote,
       selected,
       memo: `[${statementKind === 'card' ? '카드내역' : '은행내역'} 자동업로드: ${file.name}]`,
@@ -1070,6 +1284,11 @@ export async function parseBankCardStatementFile(
 
   if (parsedRows.length === 0) {
     warnings.push('인식된 유효 거래 행이 0건입니다. 날짜 형식과 금액 컬럼을 확인해 주세요.');
+  }
+
+  const personalCount = parsedRows.filter((x) => x.businessRelevance === 'personal_likely' && !x.isCancelled && !x.isDuplicate).length;
+  if (personalCount > 0) {
+    warnings.push(`개인·가사 지출로 추정되는 ${personalCount}건은 사업 무관으로 자동 체크 해제했습니다. 사업 관련 경비라면 체크해 포함할 수 있습니다.`);
   }
 
   if (colMap.vat < 0) {

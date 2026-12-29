@@ -368,7 +368,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                           >
                             <Edit3 size={14} />
                           </button>
-                          {docItem?.blobId && (
+                          {(docItem?.blobId || docItem?.driveFileId) && (
                             <button
                               type="button"
                               className="btn btn-ghost btn-sm"
@@ -484,7 +484,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                       >
                         <Edit3 size={14} /> 수정
                       </button>
-                      {docItem?.blobId && (
+                      {(docItem?.blobId || docItem?.driveFileId) && (
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"

@@ -274,4 +274,88 @@ describe('Bank & Card Statement Auto-Import Engine', () => {
     }
     expect(corruptErr).toContain('비밀번호');
   });
+
+  test('BS-8: Business-relevance auto-filter excludes personal spending (배달의민족·스타벅스·편의점) and previews exact debit/credit accounts', async () => {
+    const mixedCardCsv = [
+      '법인/개인 혼합 카드 이용내역서',
+      '이용일자,가맹점명,승인금액,부가세,승인상태',
+      '2026-06-02,강남구청 위택스 취득세,4620000,0,정상',
+      '2026-06-04,KCC창호 샷시시공,3300000,300000,정상',
+      '2026-06-05,배달의민족,28000,0,정상',
+      '2026-06-06,스타벅스 서초점,11500,0,정상',
+      '2026-06-07,GS25 강남역점,6800,0,정상',
+      '2026-06-08,알수없는상점,50000,0,정상',
+    ].join('\n');
+
+    const res = await parseBankCardStatementFile(makeFileFromText('혼합카드_202606.csv', mixedCardCsv), {
+      existingEntries: [],
+      cases: biz1Cases,
+      profile: demo.profile,
+      defaultCaseId,
+    });
+
+    expect(res.rows.length).toBe(6);
+
+    const acq = res.rows[0];
+    expect(acq.businessRelevance).toBe('high');
+    expect(acq.selected).toBe(true);
+    expect(acq.debitAccountLabel).toContain('146 판매용부동산');
+    expect(acq.creditAccountLabel).toContain('253 미지급금');
+
+    // On default exempt apartment (국민주택 이하 면세), VAT is non-deductible -> capitalized into 146 cost (3,300,000원)
+    const sash = res.rows[1];
+    expect(sash.businessRelevance).toBe('high');
+    expect(sash.selected).toBe(true);
+    expect(sash.debitAccountLabel).toContain('3,300,000원');
+    expect(sash.vatAccountLabel).toBe('');
+    expect(sash.creditAccountLabel).toContain('3,300,000원');
+
+    // Reassigning sash to a taxable commercial rental splits 3,000,000원 into 202 건물 + 300,000원 into 135 부가세대급금!
+    const taxableCommercialCase = {
+      ...biz1Cases[0],
+      id: 'bs8-taxable-shop',
+      taxType: 'taxable' as const,
+      metadata: {
+        ...biz1Cases[0].metadata,
+        propertySubtype: 'commercial' as const,
+        acquisitionPurpose: 'rental' as const,
+      },
+    };
+    const sashTaxable = reclassifyStatementRow(
+      sash,
+      { caseId: taxableCommercialCase.id },
+      [...biz1Cases, taxableCommercialCase],
+      demo.profile
+    );
+    expect(sashTaxable.isVatDeductible).toBe(true);
+    expect(sashTaxable.debitAccountLabel).toContain('202 건물·부동산 3,000,000원');
+    expect(sashTaxable.vatAccountLabel).toContain('135 부가세대급금 300,000원');
+    expect(sashTaxable.creditAccountLabel).toContain('253 미지급금(신용카드) 3,300,000원');
+
+    // Personal/household spending must be tagged personal_likely and auto-unchecked!
+    const baemin = res.rows[2];
+    const starbucks = res.rows[3];
+    const gs25 = res.rows[4];
+    expect(baemin.businessRelevance).toBe('personal_likely');
+    expect(baemin.selected).toBe(false);
+    expect(starbucks.businessRelevance).toBe('personal_likely');
+    expect(starbucks.selected).toBe(false);
+    expect(gs25.businessRelevance).toBe('personal_likely');
+    expect(gs25.selected).toBe(false);
+
+    // Unknown store -> review tag, stays selectable for manual check
+    const unknown = res.rows[5];
+    expect(unknown.businessRelevance).toBe('review');
+    expect(unknown.selected).toBe(true);
+
+    // Inline reclassification to 수선비 updates debit/credit preview & relevance live
+    const updated = reclassifyStatementRow(
+      unknown,
+      { auctionCategory: '수익적지출(수선)' },
+      biz1Cases,
+      demo.profile
+    );
+    expect(updated.businessRelevance).toBe('high');
+    expect(updated.debitAccountLabel).toContain('820 수선비');
+  });
 });

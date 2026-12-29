@@ -1152,6 +1152,35 @@ export function buildSelfFilingSummary(
         r.rentalAndOtherIncome > 0
     );
 
+  // Optional building depreciation closing deduction (only when user enables checkbox)
+  if (profile?.accountingConfig?.depreciationConfig?.enabled) {
+    const depSchedule = computeBuildingDepreciationSchedule(
+      allEntries || entries,
+      cases,
+      profile.accountingConfig
+    );
+    if (depSchedule.totalDepreciation > 0) {
+      const depAmt = depSchedule.totalDepreciation;
+      const existingDep = expenseMap.get('건물 감가상각비') || {
+        accountName: '건물 감가상각비',
+        count: 0,
+        supplyAmount: 0,
+        vatAmount: 0,
+        totalAmount: 0,
+        taxBookAmount: 0,
+      };
+      existingDep.count += depSchedule.items.length;
+      existingDep.supplyAmount += depAmt;
+      existingDep.totalAmount += depAmt;
+      existingDep.taxBookAmount += depAmt;
+      expenseMap.set('건물 감가상각비', existingDep);
+
+      totalExpenseSupply += depAmt;
+      totalExpense += depAmt;
+      totalExpenseTaxBook += depAmt;
+    }
+  }
+
   const recognizedIncomeBase = isVatTaxpayer ? totalIncomeSupply : totalIncome;
   const operatingNetIncome = recognizedIncomeBase - soldPropertyCogs - totalExpenseTaxBook;
   const allInNetCashflow =
@@ -1488,6 +1517,29 @@ export interface FullTrialBalancePackage {
   isBalanced: boolean;
 }
 
+export interface BuildingDepreciationItem {
+  caseId: string;
+  caseNumber: string;
+  title: string;
+  costBasis: number;
+  buildingValue: number;
+  buildingRatioPct: number;
+  usefulLifeYears: number;
+  monthsHeld: number;
+  annualDepreciation: number;
+  note: string;
+}
+
+export interface BuildingDepreciationSchedule {
+  enabled: boolean;
+  buildingRatioPct: number;
+  usefulLifeYears: number;
+  items: BuildingDepreciationItem[];
+  excludedNotes: string[];
+  previewTotalDepreciation: number;
+  totalDepreciation: number;
+}
+
 export interface DoubleEntryPackage {
   journalLines: DoubleEntryJournalLine[];
   totalDebit: number;
@@ -1497,6 +1549,7 @@ export interface DoubleEntryPackage {
   fullTrialBalance: FullTrialBalancePackage;
   generalLedgerByAccount: AccountLedgerGroup[];
   costStatement: StandardCostStatement;
+  depreciationSchedule: BuildingDepreciationSchedule;
   incomeStatement: {
     lines: IncomeStatementLine[];
     cogsSchedule: CogsSchedule;
@@ -1538,6 +1591,11 @@ export const DEFAULT_ACCOUNTING_CONFIG: BusinessAccountingConfig = {
   ownerContributions: 0,
   ownerDrawings: 0,
   taxAdjustments: [],
+  depreciationConfig: {
+    enabled: false,
+    buildingRatioPct: 60,
+    usefulLifeYears: 40,
+  },
 };
 
 export function normalizeAccountingConfig(
@@ -1547,6 +1605,16 @@ export function normalizeAccountingConfig(
     const n = typeof v === 'number' ? v : Number(v);
     return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
   };
+  const rawDep = cfg?.depreciationConfig;
+  const ratioRaw = Number(rawDep?.buildingRatioPct);
+  const lifeRaw = Number(rawDep?.usefulLifeYears);
+  const buildingRatioPct = Number.isFinite(ratioRaw)
+    ? Math.min(100, Math.max(10, Math.round(ratioRaw)))
+    : 60;
+  const usefulLifeYears = Number.isFinite(lifeRaw)
+    ? Math.min(60, Math.max(5, Math.round(lifeRaw)))
+    : 40;
+
   return {
     priorYearRevenue: safeNum(cfg?.priorYearRevenue),
     openingCashBank: safeNum(cfg?.openingCashBank),
@@ -1571,12 +1639,127 @@ export function normalizeAccountingConfig(
             note: typeof a.note === 'string' ? a.note.trim().slice(0, 160) : '',
           }))
       : [],
+    depreciationConfig: {
+      enabled: Boolean(rawDep?.enabled),
+      buildingRatioPct,
+      usefulLifeYears,
+    },
+  };
+}
+
+/**
+ * 보유 건물(202 건물·부동산) 감가상각비 정액법 계산 엔진
+ * - 토지(propertySubtype='land') 및 매매용 재고자산(acquisitionPurpose='trading')·매도완료 물건은 세법상 감가상각 제외
+ */
+export function computeBuildingDepreciationSchedule(
+  allEntries: LedgerEntry[],
+  cases: AuctionCase[],
+  accountingConfig?: Partial<BusinessAccountingConfig> | null,
+  taxYear?: number
+): BuildingDepreciationSchedule {
+  const cfg = normalizeAccountingConfig(accountingConfig);
+  const depCfg = cfg.depreciationConfig || { enabled: false, buildingRatioPct: 60, usefulLifeYears: 40 };
+
+  let targetYear = taxYear || new Date().getFullYear();
+  if (!taxYear && allEntries.length > 0) {
+    const years = allEntries
+      .map((e) => Number((e.transactionDate || '').slice(0, 4)))
+      .filter((y) => Number.isFinite(y) && y >= 2000 && y <= 2100);
+    if (years.length > 0) {
+      targetYear = Math.max(...years);
+    }
+  }
+
+  const items: BuildingDepreciationItem[] = [];
+  const excludedNotes: string[] = [];
+
+  for (const c of cases) {
+    if (c.assetType !== 'real_estate') continue;
+    if (c.status === 'sold') {
+      excludedNotes.push(`${c.title}: 매도 완료 물건 (상각 제외)`);
+      continue;
+    }
+    if (c.metadata.propertySubtype === 'land') {
+      excludedNotes.push(`${c.title}: 토지 (세법상 비감가상각 자산)`);
+      continue;
+    }
+    if (c.metadata.acquisitionPurpose === 'trading') {
+      excludedNotes.push(`${c.title}: 매매용 판매용부동산(146 재고자산 · 상각 대상 아님)`);
+      continue;
+    }
+
+    // Also exclude if a disposal proceeds entry exists for this case
+    const hasSoldEntry = allEntries.some(
+      (e) =>
+        e.caseId === c.id &&
+        e.ledgerSection === 'income' &&
+        (e.auctionCategory === '매도대금(양도/매각)' || e.auctionCategory === '임대·매도수입')
+    );
+    if (hasSoldEntry) {
+      excludedNotes.push(`${c.title}: 당기 매도대금 기장 완료 (상각 제외)`);
+      continue;
+    }
+
+    const fixedEntries = allEntries.filter((e) => e.caseId === c.id && e.ledgerSection === 'fixed_asset');
+    const ledgerCostBasis = fixedEntries.reduce(
+      (sum, e) => sum + (e.isVatDeductible && e.vatAmount > 0 ? e.supplyAmount : e.totalAmount),
+      0
+    );
+    const costBasis = ledgerCostBasis > 0 ? ledgerCostBasis : Math.max(0, c.winningBidAmount || 0);
+    if (costBasis <= 0) continue;
+
+    let monthsHeld = 12;
+    const acqDate = c.balanceDueDate || c.bidDate || '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(acqDate)) {
+      const acqYear = Number(acqDate.slice(0, 4));
+      const acqMonth = Number(acqDate.slice(5, 7));
+      if (acqYear > targetYear) {
+        monthsHeld = 0;
+      } else if (acqYear === targetYear) {
+        monthsHeld = Math.max(1, Math.min(12, 12 - acqMonth + 1));
+      } else {
+        monthsHeld = 12;
+      }
+    }
+    if (monthsHeld <= 0) continue;
+
+    const buildingValue = Math.round(costBasis * (depCfg.buildingRatioPct / 100));
+    const annualDepreciation = Math.round((buildingValue / depCfg.usefulLifeYears) * (monthsHeld / 12));
+    if (annualDepreciation <= 0) continue;
+
+    items.push({
+      caseId: c.id,
+      caseNumber: c.caseNumber,
+      title: c.title,
+      costBasis,
+      buildingValue,
+      buildingRatioPct: depCfg.buildingRatioPct,
+      usefulLifeYears: depCfg.usefulLifeYears,
+      monthsHeld,
+      annualDepreciation,
+      note:
+        monthsHeld < 12
+          ? `${targetYear}년 중 취득 (${monthsHeld}개월 월할 상각 · 정액법 ${depCfg.usefulLifeYears}년)`
+          : `연간 12개월 상각 (정액법 ${depCfg.usefulLifeYears}년 · 건물분 ${depCfg.buildingRatioPct}%)`,
+    });
+  }
+
+  const previewTotalDepreciation = items.reduce((s, item) => s + item.annualDepreciation, 0);
+
+  return {
+    enabled: depCfg.enabled,
+    buildingRatioPct: depCfg.buildingRatioPct,
+    usefulLifeYears: depCfg.usefulLifeYears,
+    items,
+    excludedNotes,
+    previewTotalDepreciation,
+    totalDepreciation: depCfg.enabled ? previewTotalDepreciation : 0,
   };
 }
 
 /**
  * 국세청 [별지 제40호의7서식] 표준손익계산서 (일반법인 외, <개정 2025. 3. 21.>) 공식 2자리 코드
- * 05 분양수입 · 06 임대수입 · 15 제조·공사·분양·기타원가 · 34 세금과공과 · 37 수선비 · 38 건물관리비 · 47 지급수수료 · 57 기타 소계 · 64 이자수익 · 65 배당금수익 · 76 기타 영업외수익 · 82 이자비용
+ * 05 분양수입 · 06 임대수입 · 15 제조·공사·분양·기타원가 · 34 세금과공과 · 35 감가상각비 · 37 수선비 · 38 건물관리비 · 47 지급수수료 · 57 기타 소계 · 64 이자수익 · 65 배당금수익 · 76 기타 영업외수익 · 82 이자비용
  */
 export const NTS_IS_CODE_MAP: Record<string, string> = {
   '401': '05',
@@ -1585,6 +1768,7 @@ export const NTS_IS_CODE_MAP: Record<string, string> = {
   '413': '06',
   '451': '15',
   '817': '34',
+  '818': '35',
   '820': '37',
   '821': '38',
   '831': '47',
@@ -1597,7 +1781,7 @@ export const NTS_IS_CODE_MAP: Record<string, string> = {
 
 /**
  * 국세청 [별지 제40호의6서식] 표준재무상태표 (일반법인 외) 공식 2자리 코드 (01~91)
- * 03 현금및현금성자산 · 10 매출채권 · 17 기타당좌자산 · 19 상품 · 26 완성건물(판매용부동산) · 39 토지 · 40 건물 · 45 차량운반구
+ * 03 현금및현금성자산 · 10 매출채권 · 17 기타당좌자산 · 19 상품 · 26 완성건물(판매용부동산) · 39 토지 · 40 건물(감가상각누계액 차감 후 장부가액) · 45 차량운반구
  * 66 선수금 · 67 미지급금 · 68 예수금 · 74 장기차입금 · 81 임대보증금 · 88 자본금(순자본금) · 89 당기순손익
  */
 export const NTS_BS_CODE_MAP: Record<string, string> = {
@@ -1609,6 +1793,7 @@ export const NTS_BS_CODE_MAP: Record<string, string> = {
   '147': '19',
   '201': '39',
   '202': '40',
+  '203': '40',
   '208': '45',
   '253': '67',
   '255': '68',
@@ -2108,6 +2293,53 @@ export function buildDoubleEntryPackage(
     }
   }
 
+  // ===== 결산분개: 보유 건물 감가상각비 (사용자 체크박스 활성화 시에만 반영) =====
+  const depreciationSchedule = computeBuildingDepreciationSchedule(allEntries || entries, cases, cfg);
+  if (depreciationSchedule.enabled && depreciationSchedule.totalDepreciation > 0) {
+    const closingYear =
+      sorted.length > 0 && /^\d{4}/.test(sorted[sorted.length - 1].transactionDate)
+        ? sorted[sorted.length - 1].transactionDate.slice(0, 4)
+        : String(new Date().getFullYear());
+    const closingDate = `${closingYear}-12-31`;
+
+    for (const item of depreciationSchedule.items) {
+      if (item.annualDepreciation <= 0) continue;
+      const entryId = `closing-dep-${item.caseId}`;
+      const desc = `[결산 감가상각] ${item.title} (${item.note})`;
+      pushLine(
+        {
+          entryId,
+          evidenceCode: `DEP-${closingYear}`,
+          transactionDate: closingDate,
+          caseNumber: item.caseNumber,
+          description: desc,
+          counterpartyName: '결산조정(감가상각)',
+          side: '차변',
+          accountCode: '818',
+          accountName: '감가상각비',
+          accountClass: '비용',
+          debit: item.annualDepreciation,
+          credit: 0,
+        },
+        '판매비와관리비'
+      );
+      pushLine({
+        entryId,
+        evidenceCode: `DEP-${closingYear}`,
+        transactionDate: closingDate,
+        caseNumber: item.caseNumber,
+        description: desc,
+        counterpartyName: '결산조정(감가상각)',
+        side: '대변',
+        accountCode: '203',
+        accountName: '감가상각누계액(건물)',
+        accountClass: '자산',
+        debit: 0,
+        credit: item.annualDepreciation,
+      });
+    }
+  }
+
   let totalDebit = 0;
   let totalCredit = 0;
   const trialBalance = Array.from(tbMap.values())
@@ -2535,6 +2767,7 @@ export function buildDoubleEntryPackage(
     fullTrialBalance,
     generalLedgerByAccount,
     costStatement,
+    depreciationSchedule,
     incomeStatement: {
       lines: isLines,
       cogsSchedule,

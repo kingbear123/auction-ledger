@@ -84,6 +84,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const [officialPdfBusy, setOfficialPdfBusy] = useState(false);
+  const [exportDisclaimerAgreed, setExportDisclaimerAgreed] = useState(false);
 
   // Opening balance / financing / prior-year revenue config draft
   const [showConfigPanel, setShowConfigPanel] = useState(false);
@@ -112,14 +113,19 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
     });
   }, [entries, caseIdFilter, periodStart, periodEnd]);
 
+  const effectiveProfile = useMemo<UserProfile | null>(
+    () => (profile ? { ...profile, accountingConfig: configDraft } : null),
+    [profile, configDraft]
+  );
+
   const selfSummary = useMemo(
-    () => buildSelfFilingSummary(filteredEntries, cases, entries, profile),
-    [filteredEntries, cases, entries, profile]
+    () => buildSelfFilingSummary(filteredEntries, cases, entries, effectiveProfile),
+    [filteredEntries, cases, entries, effectiveProfile]
   );
 
   const obligation = useMemo(
-    () => evaluateBookkeepingObligation(profile, selfSummary.obligationSalesAmount, bookkeepingMode, cases),
-    [profile, selfSummary.obligationSalesAmount, bookkeepingMode, cases]
+    () => evaluateBookkeepingObligation(effectiveProfile, selfSummary.obligationSalesAmount, bookkeepingMode, cases),
+    [effectiveProfile, selfSummary.obligationSalesAmount, bookkeepingMode, cases]
   );
 
   const isDoubleEntry = obligation.regime === 'double_entry';
@@ -136,12 +142,12 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
       buildNtsTaxAdjustmentForms({
         selfSummary,
         doubleEntry,
-        profile,
+        profile: effectiveProfile,
         cases,
         entries: filteredEntries,
         accountingConfig: configDraft,
       }),
-    [selfSummary, doubleEntry, profile, cases, filteredEntries, configDraft]
+    [selfSummary, doubleEntry, effectiveProfile, cases, filteredEntries, configDraft]
   );
 
   const supplementalForms = useMemo(
@@ -193,9 +199,35 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
     }
   };
 
-  const updateConfigField = (field: keyof Omit<BusinessAccountingConfig, 'taxAdjustments'>, raw: string) => {
+  const updateConfigField = (
+    field: keyof Omit<BusinessAccountingConfig, 'taxAdjustments' | 'depreciationConfig'>,
+    raw: string
+  ) => {
     const cleaned = Number(raw.replace(/[^\d]/g, '')) || 0;
     setConfigDraft((prev) => ({ ...prev, [field]: Math.max(0, cleaned) }));
+  };
+
+  const depCfg = configDraft.depreciationConfig || {
+    enabled: false,
+    buildingRatioPct: 60,
+    usefulLifeYears: 40,
+  };
+
+  const handleUpdateDepreciation = async (
+    patch: Partial<{ enabled: boolean; buildingRatioPct: number; usefulLifeYears: number }>,
+    saveImmediately = false
+  ) => {
+    const nextCfg: BusinessAccountingConfig = {
+      ...configDraft,
+      depreciationConfig: {
+        ...depCfg,
+        ...patch,
+      },
+    };
+    setConfigDraft(normalizeAccountingConfig(nextCfg));
+    if (saveImmediately) {
+      await persistAccountingConfig(nextCfg);
+    }
   };
 
   const handleAddTaxAdjustment = async (itemOverride?: Omit<TaxAdjustmentItem, 'id'>) => {
@@ -586,6 +618,147 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
                   {savingConfig ? '저장 중...' : '기초잔액 · 대출 설정 저장'}
                 </button>
               </div>
+            </div>
+          )}
+        </div>
+
+        {/* Building Depreciation Checkbox Card (Optional Straight-Line Closing Entry) */}
+        <div
+          className="no-print"
+          style={{
+            marginBottom: 14,
+            padding: '12px 14px',
+            borderRadius: 12,
+            background: depCfg.enabled ? '#F0FDF4' : '#FAFAFA',
+            border: `1px solid ${depCfg.enabled ? '#86EFAC' : 'var(--border-hairline)'}`,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                fontSize: 13.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={depCfg.enabled}
+                disabled={savingConfig}
+                onChange={(e) => void handleUpdateDepreciation({ enabled: e.target.checked }, true)}
+              />
+              <span>보유 건물 감가상각비 결산 반영 (정액법 · Dr 818 감가상각비 / Cr 203 감가상각누계액)</span>
+            </label>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5 }}>
+              <span className={`tag ${depCfg.enabled ? 'tag-green' : 'tag-neutral'}`}>
+                {depCfg.enabled
+                  ? `적용 중: 연간 ${formatKRW(doubleEntry.depreciationSchedule.totalDepreciation)}`
+                  : `미적용 (체크 시 예상 ${formatKRW(doubleEntry.depreciationSchedule.previewTotalDepreciation)})`}
+              </span>
+            </div>
+          </div>
+
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 6, lineHeight: 1.55 }}>
+            보유 중인 <strong>임대·자가사용 건물(202 건물·부동산)</strong>만 정액법으로 상각하며, <strong>토지·매매용 재고자산(146 판매용부동산)·매도완료 물건은 세법상 자동 제외</strong>됩니다. 체크 시 표준손익계산서(코드 35)·표준재무상태표(코드 40)·간편장부·국세청 원본 PDF에 즉시 반영됩니다.
+          </div>
+
+          {depCfg.enabled && (
+            <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                <div>
+                  <label className="form-label" htmlFor="dep-building-ratio" style={{ fontSize: 12 }}>
+                    취득가 중 건물분 비율 (%)
+                  </label>
+                  <input
+                    id="dep-building-ratio"
+                    type="number"
+                    min={10}
+                    max={100}
+                    className="input tabular"
+                    style={{ width: 96, height: 34, fontSize: 13 }}
+                    value={depCfg.buildingRatioPct}
+                    onChange={(e) =>
+                      void handleUpdateDepreciation({
+                        buildingRatioPct: Math.min(100, Math.max(10, Number(e.target.value) || 60)),
+                      })
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="form-label" htmlFor="dep-useful-life" style={{ fontSize: 12 }}>
+                    건물 기준내용연수
+                  </label>
+                  <select
+                    id="dep-useful-life"
+                    className="select"
+                    style={{ height: 34, fontSize: 13, minWidth: 210 }}
+                    value={depCfg.usefulLifeYears}
+                    onChange={(e) =>
+                      void handleUpdateDepreciation({ usefulLifeYears: Number(e.target.value) || 40 }, true)
+                    }
+                  >
+                    <option value={40}>40년 (철근콘크리트·철골조 표준)</option>
+                    <option value={20}>20년 (연와·블록·목조·기타구조)</option>
+                    <option value={30}>30년 (신고조정 25% 단축)</option>
+                    <option value={50}>50년 (신고조정 25% 연장)</option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={savingConfig}
+                  onClick={() => void persistAccountingConfig(configDraft)}
+                >
+                  <Save size={13} />
+                  상각 비율 저장
+                </button>
+              </div>
+
+              {doubleEntry.depreciationSchedule.items.length > 0 ? (
+                <div style={{ overflowX: 'auto', border: '1px solid #BBF7D0', borderRadius: 8, background: '#FFFFFF' }}>
+                  <table className="data-table" style={{ fontSize: 12 }}>
+                    <thead>
+                      <tr>
+                        <th>대상 보유 건물</th>
+                        <th style={{ textAlign: 'right' }}>취득원가</th>
+                        <th style={{ textAlign: 'right' }}>건물가액 ({depCfg.buildingRatioPct}%)</th>
+                        <th style={{ textAlign: 'center' }}>보유월수</th>
+                        <th style={{ textAlign: 'right' }}>당기 감가상각비 (818)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {doubleEntry.depreciationSchedule.items.map((item) => (
+                        <tr key={item.caseId}>
+                          <td>
+                            <strong>{item.title}</strong>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{item.note}</div>
+                          </td>
+                          <td className="tabular" style={{ textAlign: 'right' }}>{formatKRW(item.costBasis)}</td>
+                          <td className="tabular" style={{ textAlign: 'right' }}>{formatKRW(item.buildingValue)}</td>
+                          <td className="tabular" style={{ textAlign: 'center' }}>{item.monthsHeld}개월</td>
+                          <td className="tabular" style={{ textAlign: 'right', fontWeight: 700, color: '#15803D' }}>
+                            {formatKRW(item.annualDepreciation)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div style={{ fontSize: 12, color: '#92400E', background: '#FFFBEB', padding: '8px 10px', borderRadius: 8 }}>
+                  현재 감가상각 대상 보유 건물(임대·자가사용)이 없습니다. (토지·매매용 판매용부동산·매도완료 물건은 세법상 제외)
+                </div>
+              )}
+
+              {doubleEntry.depreciationSchedule.excludedNotes.length > 0 && (
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  제외 물건: {doubleEntry.depreciationSchedule.excludedNotes.join(' · ')}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -2040,28 +2213,44 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
             </div>
           </div>
         ) : (
-          <DouzonePrintView
-            profile={profile}
-            periodStart={periodStart}
-            periodEnd={periodEnd}
-            obligation={obligation}
-            selfSummary={selfSummary}
-            doubleEntry={doubleEntry}
-            ntsForms={ntsForms}
-            supplementalForms={supplementalForms}
-            busy={busy}
-            onDownloadExcel={() =>
-              onGenerateExport({
-                periodStart,
-                periodEnd,
-                caseIdFilter,
-                mode: 'excel',
-                bookkeepingMode,
-                filteredEntries,
-                allEntries: entries,
-              })
-            }
-          />
+          <>
+            <div
+              className="no-print"
+              style={{
+                padding: '11px 14px',
+                borderRadius: 12,
+                background: '#FFFBEB',
+                border: '1px solid #FDE68A',
+                fontSize: 12.5,
+                color: '#92400E',
+                lineHeight: 1.55,
+              }}
+            >
+              ⚖️ <strong>신고 서식 면책 안내:</strong> 아래 국세청 원본 서식 PDF는 입력된 장부 데이터로 자동 기입한 <strong>셀프 신고 보조 초안</strong>입니다. 세무대리가 아니므로 모든 금액·공제·세무조정 항목을 직접 최종 검수한 뒤 홈택스/세무서에 직접 제출해 주세요.
+            </div>
+            <DouzonePrintView
+              profile={profile}
+              periodStart={periodStart}
+              periodEnd={periodEnd}
+              obligation={obligation}
+              selfSummary={selfSummary}
+              doubleEntry={doubleEntry}
+              ntsForms={ntsForms}
+              supplementalForms={supplementalForms}
+              busy={busy}
+              onDownloadExcel={() =>
+                onGenerateExport({
+                  periodStart,
+                  periodEnd,
+                  caseIdFilter,
+                  mode: 'excel',
+                  bookkeepingMode,
+                  filteredEntries,
+                  allEntries: entries,
+                })
+              }
+            />
+          </>
         )
       )}
 
@@ -2095,11 +2284,45 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
               </div>
             )}
 
+            {/* Required Pre-Export Tax Responsibility Confirmation */}
+            <div
+              className="no-print"
+              style={{
+                padding: '12px 14px',
+                borderRadius: 12,
+                background: '#FFFBEB',
+                border: '1px solid #FDE68A',
+                marginBottom: 12,
+              }}
+            >
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                  fontSize: 13,
+                  color: '#78350F',
+                  lineHeight: 1.55,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={exportDisclaimerAgreed}
+                  onChange={(e) => setExportDisclaimerAgreed(e.target.checked)}
+                  style={{ marginTop: 3, flexShrink: 0 }}
+                />
+                <span>
+                  <strong>[필수 확인]</strong> 본 출력물(국세청 원본 서식 PDF · 엑셀 · ZIP)은 무료 배포 자가 기장 보조 초안이며, 세무대리가 아님을 이해합니다. 모든 수치·부가세·감가상각·증빙을 직접 최종 확인한 후 홈택스/세무서에 직접 제출하며 그 책임은 납세자 본인에게 있음을 확인합니다.
+                </span>
+              </label>
+            </div>
+
             <div className="no-print" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={busy || officialPdfBusy || filteredEntries.length === 0}
+                disabled={busy || officialPdfBusy || filteredEntries.length === 0 || !exportDisclaimerAgreed}
                 onClick={async () => {
                   setOfficialPdfBusy(true);
                   try {
@@ -2137,7 +2360,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={busy || filteredEntries.length === 0}
+                disabled={busy || filteredEntries.length === 0 || !exportDisclaimerAgreed}
                 onClick={() =>
                   onGenerateExport({
                     periodStart,
@@ -2159,7 +2382,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={busy || filteredEntries.length === 0}
+                disabled={busy || filteredEntries.length === 0 || !exportDisclaimerAgreed}
                 onClick={() =>
                   onGenerateExport({
                     periodStart,
@@ -2179,7 +2402,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={busy || filteredEntries.length === 0}
+                disabled={busy || filteredEntries.length === 0 || !exportDisclaimerAgreed}
                 onClick={() =>
                   onGenerateExport({
                     periodStart,
@@ -2199,7 +2422,7 @@ export const TaxExportView: React.FC<TaxExportViewProps> = ({
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={busy || filteredEntries.length === 0}
+                disabled={busy || filteredEntries.length === 0 || !exportDisclaimerAgreed}
                 onClick={() =>
                   onGenerateExport({
                     periodStart,

@@ -83,10 +83,12 @@ import {
 import { clearAccessToken, hasValidAccessToken, initGoogleAuth } from './services/googleAuth';
 import {
   buildStandardEvidenceFilename,
+  downloadDriveFileAsDataUrl,
   ensureArchiveRootFolder,
   ensureBusinessDriveFolder,
   formatBusinessFolderName,
   uploadEvidenceToDrive,
+  uploadInboxPhotoToDrive,
   uploadTaxPackageToDrive,
 } from './services/googleDrive';
 import type {
@@ -1112,11 +1114,27 @@ export function App() {
       return;
     }
 
-    const current = await ensureSignedIn(false);
+    // Signed-in mode: NEVER store receipt image bytes in site DB — upload directly to user's own Google Drive!
+    const current = await ensureSignedIn(true);
     if (!current) {
-      throw new Error('Google 로그인 및 사업자 선택 후 전송할 수 있습니다.');
+      throw new Error('Google 로그인 및 본인 Google Drive 연결 후 사진을 전송할 수 있습니다.');
     }
+
+    let nextRootId = profile?.driveRootFolderId;
+    let nextBizFolderId = activeBusiness.driveFolderId;
+
     for (const photo of params.photos) {
+      const uploaded = await uploadInboxPhotoToDrive({
+        rootFolderId: nextRootId,
+        business: activeBusiness,
+        filename: photo.filename,
+        fileBlob: photo.compressed.blob,
+        mimeType: photo.compressed.mimeType,
+      });
+      nextRootId = uploaded.rootFolderId;
+      nextBizFolderId = uploaded.businessFolderId;
+
+      // Save ONLY metadata (driveFileId + driveWebUrl) — zero image bytes in Firestore!
       await createDocumentWithBlob({
         uid: current.uid,
         docData: {
@@ -1125,16 +1143,26 @@ export function App() {
           docCategory: 'etc',
           originalFilename: photo.filename,
           mimeType: photo.compressed.mimeType,
-          driveFileId: '',
-          driveWebUrl: '',
+          driveFileId: uploaded.file.id,
+          driveWebUrl: uploaded.file.webViewLink,
           ocrStatus: 'pending',
           ocrConfidence: 0,
           ocrSummary: params.memo || '',
         },
-        imageDataUrl: photo.compressed.dataUrl,
-        imageMimeType: photo.compressed.mimeType,
-        imageByteSize: photo.compressed.byteSize,
       });
+    }
+
+    if (nextRootId && !profile?.driveRootFolderId) {
+      await saveUserProfile(current.uid, {
+        businessType: activeBusiness.businessType,
+        businessName: activeBusiness.businessName,
+        ownerName: activeBusiness.ownerName || user?.displayName || '',
+        bizRegNo: activeBusiness.bizRegNo || '',
+        driveRootFolderId: nextRootId,
+      });
+    }
+    if (nextBizFolderId && !activeBusiness.driveFolderId) {
+      await updateBusinessEntity(activeBusiness.id, { driveFolderId: nextBizFolderId });
     }
   };
 
@@ -1171,16 +1199,18 @@ export function App() {
 
     let documentId: string | undefined = payload.existingDocumentId;
     if (payload.existingDocumentId) {
+      const existingDoc = allDocuments.find((d) => d.id === payload.existingDocumentId);
       await updateDocument(payload.existingDocumentId, {
         caseId: payload.caseId,
         docCategory: payload.docCategory,
-        driveFileId: driveResult?.fileId || '',
-        driveWebUrl: driveResult?.webViewLink || '',
+        driveFileId: driveResult?.fileId || existingDoc?.driveFileId || '',
+        driveWebUrl: driveResult?.webViewLink || existingDoc?.driveWebUrl || '',
         ocrStatus: payload.ocrStatus,
         ocrConfidence: payload.ocrConfidence,
         ocrSummary: payload.ocrSummary,
       });
     } else if (payload.compressedImage) {
+      // Zero image bytes stored in Firestore DB — only metadata + user's Google Drive file reference!
       const createdDoc = await createDocumentWithBlob({
         uid,
         docData: {
@@ -1195,20 +1225,20 @@ export function App() {
           ocrConfidence: payload.ocrConfidence,
           ocrSummary: payload.ocrSummary,
         },
-        imageDataUrl: payload.compressedImage.dataUrl,
-        imageMimeType: payload.compressedImage.mimeType,
-        imageByteSize: payload.compressedImage.byteSize,
       });
       documentId = createdDoc.documentId;
     }
 
     if (payload.saveToLedger) {
+      const existingDoc = payload.existingDocumentId
+        ? allDocuments.find((d) => d.id === payload.existingDocumentId)
+        : undefined;
       await createLedgerEntry(uid, {
         ...payload.ledgerData,
         businessId: business.id,
         caseId: payload.caseId,
         documentId,
-        driveWebUrl: driveResult?.webViewLink || '',
+        driveWebUrl: driveResult?.webViewLink || existingDoc?.driveWebUrl || '',
       });
     }
 
@@ -1216,10 +1246,10 @@ export function App() {
     setBanner({
       type: 'success',
       text: driveResult
-        ? `증빙(${payload.ledgerData.evidenceCode})이 [${business.businessName}] 세무장부 및 Google Drive 전용 폴더에 저장되었습니다.`
+        ? `증빙(${payload.ledgerData.evidenceCode})이 [${business.businessName}] 세무장부에 기장되었고, 영수증 원본은 본인 Google Drive 전용 폴더에만 안전하게 보관되었습니다.`
         : payload.saveToLedger
-          ? `증빙(${payload.ledgerData.evidenceCode})이 [${business.businessName}] 세무장부에 자동 기장되었습니다.`
-          : '서류가 물건 서류함에 보관되었습니다.',
+          ? `증빙(${payload.ledgerData.evidenceCode})이 [${business.businessName}] 세무장부에 기장되었습니다. (영수증 이미지는 사이트 서버에 저장하지 않음)`
+          : '서류 메타데이터가 저장되었습니다.',
     });
   };
 
@@ -1229,6 +1259,24 @@ export function App() {
         return demoBlobs[blobId] || null;
       }
       return fetchDocumentBlob(blobId);
+    },
+    [demoMode, demoBlobs]
+  );
+
+  const handleLoadDocumentImage = useCallback(
+    async (docItem: AuctionDocument, interactive = true): Promise<string | null> => {
+      if (demoMode) {
+        return docItem.blobId ? demoBlobs[docItem.blobId]?.dataUrl || null : null;
+      }
+      if (docItem.driveFileId) {
+        return downloadDriveFileAsDataUrl(docItem.driveFileId, docItem.mimeType || 'image/jpeg', interactive);
+      }
+      // Backward-compatible fallback for legacy documents created before Drive-only policy
+      if (docItem.blobId) {
+        const blob = await fetchDocumentBlob(docItem.blobId);
+        return blob?.dataUrl || null;
+      }
+      return null;
     },
     [demoMode, demoBlobs]
   );
@@ -1470,22 +1518,28 @@ export function App() {
   };
 
   const handlePreviewDocument = async (docItem: AuctionDocument) => {
-    if (!docItem.blobId) return;
+    if (!docItem.driveFileId && !docItem.blobId) {
+      setBanner({
+        type: 'info',
+        text: '이 항목은 이미지 없이 장부 내역만 기록되었습니다. (원본 영수증은 본인 Google Drive에 보관 시 열람 가능)',
+      });
+      return;
+    }
     try {
-      const blob = await handleLoadBlob(docItem.blobId);
-      if (!blob) {
-        setBanner({ type: 'info', text: '저장된 이미지를 찾을 수 없습니다.' });
+      const dataUrl = await handleLoadDocumentImage(docItem, true);
+      if (!dataUrl) {
+        setBanner({ type: 'info', text: 'Google Drive 또는 저장된 영수증 이미지를 찾을 수 없습니다.' });
         return;
       }
       setPreviewDoc({
         title: docItem.originalFilename,
-        dataUrl: blob.dataUrl,
+        dataUrl,
         driveUrl: docItem.driveWebUrl,
       });
     } catch (err) {
       setBanner({
         type: 'danger',
-        text: err instanceof Error ? err.message : '이미지를 불러오는 중 오류가 발생했습니다.',
+        text: err instanceof Error ? err.message : 'Google Drive에서 이미지를 불러오는 중 오류가 발생했습니다.',
       });
     }
   };
@@ -1529,10 +1583,39 @@ export function App() {
             return acc;
           }, {});
         } else {
+          // 1) Legacy Firestore blobs (if any)
           const neededBlobIds = params.filteredEntries
             .map((e) => (e.documentId ? docMapById.get(e.documentId)?.blobId : undefined))
             .filter((id): id is string => Boolean(id));
           blobsByDocId = await fetchBlobsByIds(neededBlobIds);
+
+          // 2) Drive-only receipt images fetched in browser memory directly from user's own Google Drive
+          const driveDocs = params.filteredEntries
+            .map((e) => (e.documentId ? docMapById.get(e.documentId) : undefined))
+            .filter((d): d is AuctionDocument => Boolean(d && d.driveFileId && !blobsByDocId[d.id]));
+
+          const seenDocIds = new Set<string>();
+          for (const d of driveDocs) {
+            if (seenDocIds.has(d.id)) continue;
+            seenDocIds.add(d.id);
+            try {
+              const dataUrl = await downloadDriveFileAsDataUrl(d.driveFileId!, d.mimeType || 'image/jpeg', false);
+              if (dataUrl) {
+                blobsByDocId[d.id] = {
+                  id: `drive-${d.driveFileId}`,
+                  ownerId: d.ownerId,
+                  documentId: d.id,
+                  caseId: d.caseId,
+                  dataUrl,
+                  mimeType: d.mimeType || 'image/jpeg',
+                  byteSize: dataUrl.length,
+                  createdAt: d.createdAt,
+                };
+              }
+            } catch {
+              // Skip if user has not granted Drive token yet; Excel & NTS PDF still succeed
+            }
+          }
         }
       }
 
@@ -2622,6 +2705,7 @@ export function App() {
                 cases={cases}
                 pendingDocs={pendingInboxDocs}
                 onLoadBlob={handleLoadBlob}
+                onLoadDocumentImage={handleLoadDocumentImage}
                 onQuickUploadBatch={handleQuickUploadBatch}
                 onProcessInboxDoc={(docItem, dataUrl) => {
                   setEditingLedgerEntry(null);

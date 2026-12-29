@@ -45,7 +45,6 @@ import {
   runBrowserKoreanOcr,
   type CompressedImageResult,
 } from '../lib/koreanOcrParser';
-import { hasValidAccessToken } from '../services/googleAuth';
 
 export interface SmartCaptureSavePayload {
   existingDocumentId?: string;
@@ -124,7 +123,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
   // Editable form state
   const [txFlow, setTxFlow] = useState<TransactionFlow>(initialFlow);
   const [saveToLedger, setSaveToLedger] = useState(true);
-  const [uploadToDrive, setUploadToDrive] = useState(false);
+  const [uploadToDrive, setUploadToDrive] = useState(true);
   const [docCategory, setDocCategory] = useState<DocCategory>('tax_registration');
   const [transactionDate, setTransactionDate] = useState(todayISO());
   const [auctionCategory, setAuctionCategory] = useState('취득세·등록세');
@@ -192,7 +191,7 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
     setCaseId(initialCase);
     setTxFlow(startFlow);
     setSaveToLedger(true);
-    setUploadToDrive(hasValidAccessToken());
+    setUploadToDrive(true);
     setTransactionDate(todayISO());
     setAuctionCategory(defaultCat.id);
     setLedgerSection(defaultCat.defaultSection);
@@ -669,26 +668,31 @@ export const SmartCaptureModal: React.FC<SmartCaptureModalProps> = ({
                 </div>
 
                 {!editingEntry && (
-                  <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', padding: '8px 12px', background: 'var(--bg-paper)', borderRadius: 'var(--radius-sm)' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
-                      <input
-                        type="checkbox"
-                        checked={saveToLedger}
-                        onChange={(e) => setSaveToLedger(e.target.checked)}
-                      />
-                      <FileSpreadsheet size={15} />
-                      간편장부 자동 기장
-                    </label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
-                      <input
-                        type="checkbox"
-                        checked={uploadToDrive}
-                        onChange={(e) => setUploadToDrive(e.target.checked)}
-                        disabled={!compressed}
-                      />
-                      <HardDriveUpload size={15} />
-                      Google Drive 물건 폴더에도 보관
-                    </label>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', background: 'var(--bg-paper)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-hairline)' }}>
+                    <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
+                        <input
+                          type="checkbox"
+                          checked={saveToLedger}
+                          onChange={(e) => setSaveToLedger(e.target.checked)}
+                        />
+                        <FileSpreadsheet size={15} />
+                        장부 자동 기장
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
+                        <input
+                          type="checkbox"
+                          checked={uploadToDrive}
+                          onChange={(e) => setUploadToDrive(e.target.checked)}
+                          disabled={!compressed}
+                        />
+                        <HardDriveUpload size={15} />
+                        로그인한 본인 Google Drive에 원본 영수증 보관 (권장)
+                      </label>
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                      🔒 영수증 이미지는 <strong>이 사이트 서버·DB에 저장되지 않고 브라우저에서 OCR 읽기만 수행</strong>한 뒤, 위 옵션을 켜면 <strong>본인 Google Drive 전용 폴더에만 직접 보관</strong>됩니다.
+                    </div>
                   </div>
                 )}
 

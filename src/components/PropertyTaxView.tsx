@@ -1472,6 +1472,21 @@ export const PropertyTaxView: React.FC<PropertyTaxViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Compact Tax Estimation Legal Disclaimer */}
+      <div
+        style={{
+          padding: '12px 14px',
+          borderRadius: 12,
+          background: '#F8FAFC',
+          border: '1px solid var(--border-hairline)',
+          fontSize: 12,
+          color: 'var(--text-secondary)',
+          lineHeight: 1.6,
+        }}
+      >
+        ⚖️ <strong>면책 안내 (무료 배포 버전):</strong> 본 화면의 취득세·재산세·종합부동산세 산출액과 6월 1일 과세기준일 판정·납부 D-Day 알림은 2026년 일반 법령 기준 참고용 추정치입니다. 지자체 감면·생애최초·임대주택 합산배제 특례·실제 공시가격에 따라 과세관청 고지세액과 차이가 날 수 있으므로, 최종 납부는 반드시 <strong>위택스·홈택스 공식 고지서</strong>를 확인하시기 바랍니다.
+      </div>
     </div>
   );
 };

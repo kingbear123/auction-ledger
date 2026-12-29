@@ -200,3 +200,53 @@ export async function uploadTaxPackageToDrive(params: {
   const pdf = await multipartUpload(batchFolder, params.pdfFilename, params.pdfBlob, 'application/pdf');
   return { rootFolderId, businessFolderId, excel, pdf };
 }
+
+/** Upload mobile quick-capture receipt photos directly into the logged-in user's own Google Drive inbox folder */
+export async function uploadInboxPhotoToDrive(params: {
+  rootFolderId?: string;
+  business: BusinessEntity;
+  filename: string;
+  fileBlob: Blob;
+  mimeType: string;
+}): Promise<{
+  rootFolderId: string;
+  businessFolderId: string;
+  file: DriveUploadResult;
+}> {
+  const rootFolderId = await ensureArchiveRootFolder(params.rootFolderId);
+  const businessFolderId = await ensureBusinessDriveFolder(rootFolderId, params.business);
+  const inboxFolderId = await findOrCreateFolder('_모바일전송함', businessFolderId);
+  const file = await multipartUpload(inboxFolderId, params.filename, params.fileBlob, params.mimeType);
+  return { rootFolderId, businessFolderId, file };
+}
+
+/** Read a receipt image directly from the logged-in user's own Google Drive into browser memory as a Data URL (read-only) */
+export async function downloadDriveFileAsDataUrl(
+  fileId: string,
+  fallbackMimeType = 'image/jpeg',
+  interactive = true
+): Promise<string> {
+  const token = await getAccessToken({ interactive });
+  const res = await fetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (res.status === 401) {
+    clearAccessToken();
+    throw new Error('Google Drive 인증이 만료되었습니다. Google Drive에 다시 연결한 뒤 영수증을 열어 주세요.');
+  }
+  if (!res.ok) {
+    throw new Error(`Google Drive 영수증 불러오기 실패 (${res.status})`);
+  }
+
+  const rawBlob = await res.blob();
+  const typedBlob = rawBlob.type ? rawBlob : new Blob([rawBlob], { type: fallbackMimeType });
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('영수증 이미지 변환에 실패했습니다.'));
+    reader.readAsDataURL(typedBlob);
+  });
+}

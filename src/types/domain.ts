@@ -55,6 +55,14 @@ export interface TaxAdjustmentItem {
   note: string;
 }
 
+export interface BuildingDepreciationConfig {
+  enabled: boolean;
+  /** 전체 취득원가 중 건물분 비율 (%, 기본 60% — 토지분은 비감가상각) */
+  buildingRatioPct: number;
+  /** 세법상 건물 기준내용연수 (철근콘크리트 40년 / 기타구조 20년) */
+  usefulLifeYears: number;
+}
+
 export interface BusinessAccountingConfig {
   priorYearRevenue: number;
   openingCashBank: number;
@@ -67,6 +75,7 @@ export interface BusinessAccountingConfig {
   ownerContributions: number;
   ownerDrawings: number;
   taxAdjustments: TaxAdjustmentItem[];
+  depreciationConfig?: BuildingDepreciationConfig;
 }
 
 export interface UserProfile {

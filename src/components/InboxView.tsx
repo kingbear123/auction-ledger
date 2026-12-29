@@ -26,6 +26,7 @@ interface InboxViewProps {
   cases: AuctionCase[];
   pendingDocs: AuctionDocument[];
   onLoadBlob?: (blobId: string) => Promise<DocumentBlob | null>;
+  onLoadDocumentImage?: (docItem: AuctionDocument, interactive?: boolean) => Promise<string | null>;
   onQuickUploadBatch: (params: {
     caseId: string;
     memo: string;
@@ -42,6 +43,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
   cases,
   pendingDocs,
   onLoadBlob,
+  onLoadDocumentImage,
   onQuickUploadBatch,
   onProcessInboxDoc,
   onPreviewDocument,
@@ -60,7 +62,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
   // Lazy-loaded thumbnails for pending inbox items
   const [thumbMap, setThumbMap] = useState<Record<string, string>>({});
-  const attemptedBlobIdsRef = useRef<Set<string>>(new Set());
+  const attemptedDocIdsRef = useRef<Set<string>>(new Set());
   const [loadingDocId, setLoadingDocId] = useState<string | null>(null);
 
   const caseMap = useMemo(() => new Map(cases.map((c) => [c.id, c])), [cases]);
@@ -70,15 +72,21 @@ export const InboxView: React.FC<InboxViewProps> = ({
     let cancelled = false;
     const loadMissingThumbs = async () => {
       for (const d of pendingDocs) {
-        if (!d.blobId || attemptedBlobIdsRef.current.has(d.blobId)) continue;
-        attemptedBlobIdsRef.current.add(d.blobId);
+        if ((!d.blobId && !d.driveFileId) || attemptedDocIdsRef.current.has(d.id)) continue;
+        attemptedDocIdsRef.current.add(d.id);
         try {
-          const blob = await loadBlob(d.blobId);
-          if (!cancelled && blob?.dataUrl) {
-            setThumbMap((prev) => ({ ...prev, [d.id]: blob.dataUrl }));
+          let dataUrl: string | null = null;
+          if (onLoadDocumentImage) {
+            dataUrl = await onLoadDocumentImage(d, false);
+          } else if (d.blobId) {
+            const blob = await loadBlob(d.blobId);
+            dataUrl = blob?.dataUrl || null;
+          }
+          if (!cancelled && dataUrl) {
+            setThumbMap((prev) => ({ ...prev, [d.id]: dataUrl! }));
           }
         } catch {
-          // Ignore individual thumbnail fetch failure (won't retry infinitely)
+          // Ignore individual silent thumbnail fetch failure (clicking item can prompt interactively)
         }
       }
     };
@@ -86,7 +94,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pendingDocs, loadBlob]);
+  }, [pendingDocs, loadBlob, onLoadDocumentImage]);
 
   const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -128,7 +136,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
       });
       setQueue([]);
       setMemo('');
-      setStatusMsg(`${count}장의 사진을 전송했습니다! 나중에 PC에서 한꺼번에 OCR·간편장부 기장할 수 있습니다.`);
+      setStatusMsg(`${count}장의 사진을 본인 Google Drive(_모바일전송함)로 전송했습니다! PC에서 바로 불러와 OCR·기장할 수 있습니다.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '전송 중 오류가 발생했습니다.');
     } finally {
@@ -139,17 +147,27 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const handleOpenForPcBookkeeping = async (docItem: AuctionDocument) => {
     setErrorMsg('');
     let dataUrl = thumbMap[docItem.id];
-    if (!dataUrl && docItem.blobId) {
+    if (!dataUrl && (docItem.driveFileId || docItem.blobId)) {
       setLoadingDocId(docItem.id);
       try {
-        const blob = await loadBlob(docItem.blobId);
-        dataUrl = blob?.dataUrl || '';
+        if (onLoadDocumentImage) {
+          dataUrl = (await onLoadDocumentImage(docItem, true)) || '';
+        } else if (docItem.blobId) {
+          const blob = await loadBlob(docItem.blobId);
+          dataUrl = blob?.dataUrl || '';
+        }
+        if (dataUrl) {
+          setThumbMap((prev) => ({ ...prev, [docItem.id]: dataUrl }));
+        }
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Google Drive에서 사진을 불러오지 못했습니다.');
+        return;
       } finally {
         setLoadingDocId(null);
       }
     }
     if (!dataUrl) {
-      setErrorMsg('저장된 원본 사진을 불러오지 못했습니다.');
+      setErrorMsg('Google Drive 또는 저장된 원본 사진을 불러오지 못했습니다.');
       return;
     }
     onProcessInboxDoc(docItem, dataUrl);
@@ -169,7 +187,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
               현장 사진 빠른 전송 (모바일 전용 초간편 모드)
             </h2>
             <p className="card-subtitle">
-              현장에서는 복잡한 장부 입력 없이 사진만 찍어 바로 보내두세요. 나중에 PC에서 한 번에 OCR 인식·간편장부 기장할 수 있습니다.
+              촬영한 영수증 사진은 <strong>이 사이트 서버에 저장되지 않고 로그인한 본인 Google Drive(<code>_모바일전송함</code>)에만 직접 보관</strong>됩니다. PC에서 한 번에 읽어와 OCR 인식·장부 기장을 완료하세요.
             </p>
           </div>
         </div>

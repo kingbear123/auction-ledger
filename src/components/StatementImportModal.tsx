@@ -53,6 +53,7 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<StatementParseResult | null>(null);
   const [rows, setRows] = useState<ParsedStatementRow[]>([]);
+  const [relevanceFilter, setRelevanceFilter] = useState<'all' | 'high' | 'review' | 'excluded'>('all');
 
   useEffect(() => {
     if (!open) return;
@@ -74,6 +75,7 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
   const handleReset = () => {
     setResult(null);
     setRows([]);
+    setRelevanceFilter('all');
     setErrorMsg(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
@@ -91,6 +93,7 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
       });
       setResult(parsed);
       setRows(parsed.rows);
+      setRelevanceFilter('all');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '파일을 해석하는 중 오류가 발생했습니다.');
     } finally {
@@ -189,17 +192,44 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
     let incomeTotal = 0;
     let expenseTotal = 0;
     let excludedAutoCount = 0;
+    let highCount = 0;
+    let reviewCount = 0;
+    let personalCount = 0;
 
     for (const r of rows) {
-      if (r.isCancelled || r.isDuplicate) excludedAutoCount++;
+      const isExcluded = r.isCancelled || r.isDuplicate || r.businessRelevance === 'personal_likely';
+      if (isExcluded) excludedAutoCount++;
+      if (!r.isCancelled && !r.isDuplicate && r.businessRelevance === 'high') highCount++;
+      if (!r.isCancelled && !r.isDuplicate && r.businessRelevance === 'review') reviewCount++;
+      if (!r.isCancelled && !r.isDuplicate && r.businessRelevance === 'personal_likely') personalCount++;
+
       if (!r.selected) continue;
       selectedCount++;
       if (r.flow === 'income') incomeTotal += r.totalAmount;
       else expenseTotal += r.totalAmount;
     }
 
-    return { selectedCount, incomeTotal, expenseTotal, excludedAutoCount };
+    return {
+      selectedCount,
+      incomeTotal,
+      expenseTotal,
+      excludedAutoCount,
+      highCount,
+      reviewCount,
+      personalCount,
+    };
   }, [rows]);
+
+  const visibleRows = useMemo(() => {
+    if (relevanceFilter === 'all') return rows;
+    if (relevanceFilter === 'high') {
+      return rows.filter((r) => !r.isCancelled && !r.isDuplicate && r.businessRelevance === 'high');
+    }
+    if (relevanceFilter === 'review') {
+      return rows.filter((r) => !r.isCancelled && !r.isDuplicate && r.businessRelevance === 'review');
+    }
+    return rows.filter((r) => r.isCancelled || r.isDuplicate || r.businessRelevance === 'personal_likely');
+  }, [rows, relevanceFilter]);
 
   const handleCommit = async () => {
     const selectedRows = rows.filter((r) => r.selected);
@@ -233,7 +263,7 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="stmt-import-title"
-        style={{ maxWidth: 1080, width: '96vw' }}
+        style={{ maxWidth: 1200, width: '97vw' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
@@ -256,7 +286,7 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
                 은행 · 카드 거래내역 파일 자동인식 일괄 기장
               </h2>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                은행 뱅킹 · 신용카드사 .xlsx / .csv 파일을 올리면 수입·지출·세무항목 자동분류 + 중복/취소 자동 제외
+                사업자 관련 거래 자동 선별 + 개인지출/중복/취소 자동 제외 + 실시간 복식부기 차변·대변 분개 미리보기
               </div>
             </div>
           </div>
@@ -388,7 +418,7 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
                 <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
                   지원 형식: <strong>.xlsx (엑셀) · .csv · .txt</strong> (UTF-8 및 한국 은행 EUC-KR 한글 인코딩 자동 인식)
                   <br />
-                  KB국민·신한·우리·하나·농협·기업·카카오뱅크·토스뱅크 / 신한·삼성·현대·KB·롯데·하나·우리·BC카드 지원
+                  KB국민·신한·우리·하나·농협·기업·카카오뱅크·토스뱅크 / 신한·삼성·현대·KB·롯데·하나·우리·BC카드·홈택스 지원
                 </div>
               </div>
 
@@ -406,7 +436,7 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
                     은행 뱅킹 거래내역 테스트
                   </div>
                   <p style={{ margin: '0 0 10px', fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                    입금액·출금액을 자동 구분하고 취득세·법무사·대출이자·월세수입 등을 자동 분류합니다.
+                    입금액·출금액을 자동 구분하고 취득세·법무사·대출이자·월세수입 등을 차변/대변으로 자동 분개합니다.
                   </p>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <button
@@ -444,7 +474,7 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
                     카드 이용내역서 테스트
                   </div>
                   <p style={{ margin: '0 0 10px', fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                    가맹점·사업자번호·승인취소 건을 판별하고, 자본적지출(샷시)·수선비(도배·청소)를 자동 분류합니다.
+                    가맹점·취소·개인지출을 판별하고 자본적지출(샷시)·수선비(도배·청소)를 자동 분개합니다.
                   </p>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <button
@@ -503,7 +533,10 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
                   <strong>{result.fileName}</strong>
                   <span style={{ color: 'var(--text-secondary)' }}>
                     (총 {rows.length}건 인식 · 선택 <strong>{stats.selectedCount}건</strong>
-                    {stats.excludedAutoCount > 0 ? ` · 중복/취소 자동제외 ${stats.excludedAutoCount}건` : ''})
+                    {stats.excludedAutoCount > 0
+                      ? ` · 비업무/중복/취소 자동제외 ${stats.excludedAutoCount}건`
+                      : ''}
+                    )
                   </span>
                 </div>
                 <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 13 }}>
@@ -528,170 +561,280 @@ export const StatementImportModal: React.FC<StatementImportModalProps> = ({
                 </div>
               ))}
 
-              {/* Selection Controls */}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() =>
-                    setRows((prev) => prev.map((r) => ({ ...r, selected: !r.isCancelled && !r.isDuplicate })))
-                  }
-                >
-                  유효 거래만 전체 선택
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setRows((prev) => prev.map((r) => ({ ...r, selected: false })))}
-                >
-                  전체 선택 해제
-                </button>
-                <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 'auto' }}>
-                  * 세무항목·연결물건·부가세를 행별로 수정한 뒤 일괄 기장할 수 있습니다.
-                </span>
+              {/* Business Relevance Filter Tabs + Selection Controls */}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className={`chip-btn ${relevanceFilter === 'all' ? 'selected' : ''}`}
+                    onClick={() => setRelevanceFilter('all')}
+                  >
+                    전체 ({rows.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip-btn ${relevanceFilter === 'high' ? 'selected' : ''}`}
+                    onClick={() => setRelevanceFilter('high')}
+                  >
+                    사업 관련 ({stats.highCount})
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip-btn ${relevanceFilter === 'review' ? 'selected' : ''}`}
+                    onClick={() => setRelevanceFilter('review')}
+                  >
+                    확인 필요 ({stats.reviewCount})
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip-btn ${relevanceFilter === 'excluded' ? 'selected' : ''}`}
+                    onClick={() => setRelevanceFilter('excluded')}
+                  >
+                    비업무·취소·중복 제외 ({stats.excludedAutoCount})
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() =>
+                      setRows((prev) =>
+                        prev.map((r) => ({
+                          ...r,
+                          selected: !r.isCancelled && !r.isDuplicate && r.businessRelevance === 'high',
+                        }))
+                      )
+                    }
+                  >
+                    사업 관련 확실 건만 선택
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() =>
+                      setRows((prev) =>
+                        prev.map((r) => ({
+                          ...r,
+                          selected: !r.isCancelled && !r.isDuplicate && r.businessRelevance !== 'personal_likely',
+                        }))
+                      )
+                    }
+                  >
+                    비업무 제외 전체 선택
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setRows((prev) => prev.map((r) => ({ ...r, selected: false })))}
+                  >
+                    선택 해제
+                  </button>
+                </div>
               </div>
 
               {/* Scrollable Table */}
               <div
                 style={{
                   overflowX: 'auto',
-                  maxHeight: '46vh',
+                  maxHeight: '44vh',
                   border: '1px solid var(--border-hairline)',
                   borderRadius: 'var(--radius-md)',
                 }}
               >
-                <table className="data-table" style={{ minWidth: 860 }}>
+                <table className="data-table" style={{ minWidth: 1060 }}>
                   <thead>
                     <tr>
                       <th style={{ width: 40, textAlign: 'center' }}>선택</th>
-                      <th style={{ width: 102 }}>거래일</th>
-                      <th style={{ width: 72 }}>구분</th>
-                      <th>거래처 / 적요</th>
-                      <th style={{ width: 118, textAlign: 'right' }}>총 금액</th>
-                      <th style={{ width: 92, textAlign: 'right' }}>부가세(수동)</th>
-                      <th style={{ width: 205 }}>자동분류 세무항목</th>
-                      <th style={{ width: 175 }}>연결 물건</th>
+                      <th style={{ width: 96 }}>거래일</th>
+                      <th style={{ width: 64 }}>구분</th>
+                      <th>거래처 / 적요 · 사업관련성</th>
+                      <th style={{ width: 112, textAlign: 'right' }}>총 금액</th>
+                      <th style={{ width: 88, textAlign: 'right' }}>부가세(수동)</th>
+                      <th style={{ width: 185 }}>세무항목</th>
+                      <th style={{ width: 220 }}>복식 분개 미리보기 (차변 / 대변)</th>
+                      <th style={{ width: 155 }}>연결 물건</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((r) => {
-                      const catOptions = r.flow === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
-                      return (
-                        <tr
-                          key={r.rowId}
-                          style={{
-                            opacity: r.selected ? 1 : 0.55,
-                            background: r.isCancelled
-                              ? '#FEF2F2'
-                              : r.isDuplicate
-                                ? '#FFFBEB'
-                                : undefined,
-                          }}
-                        >
-                          <td style={{ textAlign: 'center' }}>
-                            <input
-                              type="checkbox"
-                              checked={r.selected}
-                              onChange={() => toggleRow(r.rowId)}
-                              aria-label={`${r.counterpartyName} 선택`}
-                            />
-                          </td>
-                          <td className="tabular" style={{ fontSize: 12.5 }}>
-                            {r.transactionDate}
-                          </td>
-                          <td>
-                            <span
-                              className={`tag ${r.flow === 'income' ? 'tag-green' : 'tag-blue'}`}
-                              style={{ fontSize: 11 }}
-                            >
-                              {r.flow === 'income' ? '수입' : '지출'}
-                            </span>
-                          </td>
-                          <td>
-                            <div style={{ fontWeight: 700, fontSize: 13 }}>{r.counterpartyName}</div>
-                            {r.description !== r.counterpartyName && (
-                              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>{r.description}</div>
-                            )}
-                            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 3 }}>
-                              {r.isCancelled && (
-                                <span className="tag tag-danger" style={{ fontSize: 10.5 }}>
-                                  취소·환불건 (자동제외)
-                                </span>
+                    {visibleRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} style={{ textAlign: 'center', padding: 24, color: 'var(--text-muted)' }}>
+                          선택한 필터에 해당하는 거래내역이 없습니다.
+                        </td>
+                      </tr>
+                    ) : (
+                      visibleRows.map((r) => {
+                        const catOptions = r.flow === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+                        return (
+                          <tr
+                            key={r.rowId}
+                            style={{
+                              opacity: r.selected ? 1 : 0.58,
+                              background: r.isCancelled
+                                ? '#FEF2F2'
+                                : r.isDuplicate
+                                  ? '#FFFBEB'
+                                  : r.businessRelevance === 'personal_likely'
+                                    ? '#F8FAFC'
+                                    : undefined,
+                            }}
+                          >
+                            <td style={{ textAlign: 'center' }}>
+                              <input
+                                type="checkbox"
+                                checked={r.selected}
+                                onChange={() => toggleRow(r.rowId)}
+                                aria-label={`${r.counterpartyName} 선택`}
+                              />
+                            </td>
+                            <td className="tabular" style={{ fontSize: 12 }}>
+                              {r.transactionDate}
+                            </td>
+                            <td>
+                              <span
+                                className={`tag ${r.flow === 'income' ? 'tag-green' : 'tag-blue'}`}
+                                style={{ fontSize: 11 }}
+                              >
+                                {r.flow === 'income' ? '수입' : '지출'}
+                              </span>
+                            </td>
+                            <td>
+                              <div style={{ fontWeight: 700, fontSize: 12.5 }}>{r.counterpartyName}</div>
+                              {r.description !== r.counterpartyName && (
+                                <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.description}</div>
                               )}
-                              {r.isDuplicate && (
-                                <span className="tag tag-amber" style={{ fontSize: 10.5 }} title={r.duplicateReason}>
-                                  중복 의심 (자동제외)
-                                </span>
-                              )}
-                              {!r.isCancelled && !r.isDuplicate && r.confidenceNote && (
-                                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{r.confidenceNote}</span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="tabular" style={{ textAlign: 'right', fontWeight: 700, fontSize: 13 }}>
-                            {formatKRW(r.totalAmount)}
-                            <div style={{ fontSize: 10.5, fontWeight: 500, color: 'var(--text-muted)' }}>
-                              {LEDGER_SECTION_LABELS[r.ledgerSection]}
-                            </div>
-                          </td>
-                          <td style={{ textAlign: 'right' }}>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              className="input tabular"
-                              style={{ width: 84, height: 32, padding: '0 8px', fontSize: 12, textAlign: 'right' }}
-                              value={r.vatAmount === 0 ? '0' : String(r.vatAmount)}
-                              onChange={(e) => handleUpdateRowVat(r.rowId, e.target.value)}
-                              aria-label={`${r.counterpartyName} 부가세`}
-                            />
-                          </td>
-                          <td>
-                            <select
-                              className="select"
-                              style={{ width: '100%', height: 34, fontSize: 12 }}
-                              value={r.auctionCategory}
-                              onChange={(e) => handleUpdateRowCategory(r.rowId, e.target.value)}
-                              aria-label={`${r.counterpartyName} 세무항목`}
-                            >
-                              <optgroup label={r.flow === 'income' ? '수입 항목' : '지출 항목'}>
-                                {catOptions.map((c) => (
+                              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 3 }}>
+                                {r.isCancelled && (
+                                  <span className="tag tag-danger" style={{ fontSize: 10 }}>
+                                    취소·환불 (자동제외)
+                                  </span>
+                                )}
+                                {r.isDuplicate && (
+                                  <span className="tag tag-amber" style={{ fontSize: 10 }} title={r.duplicateReason}>
+                                    중복 의심 (자동제외)
+                                  </span>
+                                )}
+                                {!r.isCancelled && !r.isDuplicate && r.businessRelevance === 'high' && (
+                                  <span className="tag tag-green" style={{ fontSize: 10 }} title={r.relevanceReason}>
+                                    사업 관련
+                                  </span>
+                                )}
+                                {!r.isCancelled && !r.isDuplicate && r.businessRelevance === 'review' && (
+                                  <span className="tag tag-amber" style={{ fontSize: 10 }} title={r.relevanceReason}>
+                                    사업 관련성 확인 필요
+                                  </span>
+                                )}
+                                {!r.isCancelled && !r.isDuplicate && r.businessRelevance === 'personal_likely' && (
+                                  <span className="tag tag-neutral" style={{ fontSize: 10 }} title={r.relevanceReason}>
+                                    개인·비업무 의심 (자동제외)
+                                  </span>
+                                )}
+                                {!r.isCancelled && !r.isDuplicate && r.confidenceNote && (
+                                  <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{r.confidenceNote}</span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="tabular" style={{ textAlign: 'right', fontWeight: 700, fontSize: 12.5 }}>
+                              {formatKRW(r.totalAmount)}
+                              <div style={{ fontSize: 10, fontWeight: 500, color: 'var(--text-muted)' }}>
+                                {LEDGER_SECTION_LABELS[r.ledgerSection]}
+                              </div>
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                className="input tabular"
+                                style={{ width: 80, height: 30, padding: '0 6px', fontSize: 11.5, textAlign: 'right' }}
+                                value={r.vatAmount === 0 ? '0' : String(r.vatAmount)}
+                                onChange={(e) => handleUpdateRowVat(r.rowId, e.target.value)}
+                                aria-label={`${r.counterpartyName} 부가세`}
+                              />
+                            </td>
+                            <td>
+                              <select
+                                className="select"
+                                style={{ width: '100%', height: 32, fontSize: 11.5 }}
+                                value={r.auctionCategory}
+                                onChange={(e) => handleUpdateRowCategory(r.rowId, e.target.value)}
+                                aria-label={`${r.counterpartyName} 세무항목`}
+                              >
+                                <optgroup label={r.flow === 'income' ? '수입 항목' : '지출 항목'}>
+                                  {catOptions.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.id}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                <optgroup label={r.flow === 'income' ? '지출로 변경' : '수입으로 변경'}>
+                                  {(r.flow === 'income' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES).map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.id}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              </select>
+                            </td>
+                            <td>
+                              <div style={{ fontSize: 11, lineHeight: 1.45 }}>
+                                <div style={{ color: '#0F766E', fontWeight: 600 }}>
+                                  차) {r.debitAccountLabel}
+                                </div>
+                                {r.vatAccountLabel && r.vatAccountLabel.startsWith('차변') && (
+                                  <div style={{ color: '#0369A1', fontSize: 10.5 }}>
+                                    차) {r.vatAccountLabel.replace(/^차변\s*/, '')}
+                                  </div>
+                                )}
+                                <div style={{ color: '#7E22CE', fontWeight: 600 }}>
+                                  대) {r.creditAccountLabel}
+                                </div>
+                                {r.vatAccountLabel && r.vatAccountLabel.startsWith('대변') && (
+                                  <div style={{ color: '#9333EA', fontSize: 10.5 }}>
+                                    대) {r.vatAccountLabel.replace(/^대변\s*/, '')}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                            <td>
+                              <select
+                                className="select"
+                                style={{ width: '100%', height: 32, fontSize: 11.5 }}
+                                value={r.caseId}
+                                onChange={(e) => handleUpdateRowCase(r.rowId, e.target.value)}
+                                aria-label={`${r.counterpartyName} 연결물건`}
+                              >
+                                {cases.map((c) => (
                                   <option key={c.id} value={c.id}>
-                                    {c.id}
+                                    {c.title}
                                   </option>
                                 ))}
-                              </optgroup>
-                              <optgroup label={r.flow === 'income' ? '지출로 변경' : '수입으로 변경'}>
-                                {(r.flow === 'income' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES).map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.id}
-                                  </option>
-                                ))}
-                              </optgroup>
-                            </select>
-                          </td>
-                          <td>
-                            <select
-                              className="select"
-                              style={{ width: '100%', height: 34, fontSize: 12 }}
-                              value={r.caseId}
-                              onChange={(e) => handleUpdateRowCase(r.rowId, e.target.value)}
-                              aria-label={`${r.counterpartyName} 연결물건`}
-                            >
-                              {cases.map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.title}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                              </select>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>
             </div>
           )}
+
+          {/* Compact Classification Disclaimer */}
+          <div
+            style={{
+              padding: '9px 12px',
+              borderRadius: 10,
+              background: '#F8FAFC',
+              border: '1px solid var(--border-hairline)',
+              fontSize: 11.5,
+              color: 'var(--text-secondary)',
+              lineHeight: 1.5,
+            }}
+          >
+            ⚖️ <strong>검수 안내:</strong> 사업 관련성 자동 선별과 복식부기 차변·대변 자동 분개는 참고용 추정치입니다. 가사경비 혼입·부가세 공제 여부·연결 물건을 반드시 직접 확인한 뒤 장부에 반영해 주세요.
+          </div>
         </div>
 
         <div className="modal-footer">

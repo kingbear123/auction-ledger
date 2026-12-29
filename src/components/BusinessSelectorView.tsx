@@ -51,6 +51,7 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
   const [bizRegNo, setBizRegNo] = useState('');
   const [memo, setMemo] = useState('');
   const [createDriveFolderNow, setCreateDriveFolderNow] = useState(false);
+  const [agreedLegal, setAgreedLegal] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -60,6 +61,10 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
     e.preventDefault();
     if (!businessName.trim()) {
       setError('사업자명(또는 관리 워크스페이스 이름)을 입력해 주세요.');
+      return;
+    }
+    if (isFirstTime && !agreedLegal) {
+      setError('최초 사업자 등록 전 이용약관 · 개인정보처리방침 · 세무 면책 조항에 동의해 주세요.');
       return;
     }
     setSaving(true);
@@ -383,9 +388,105 @@ export const BusinessSelectorView: React.FC<BusinessSelectorViewProps> = ({
                     등록과 동시에 Google Drive에 이 사업자 전용 새 폴더 바로 만들기
                   </label>
                 </div>
+
+                {isFirstTime && (
+                  <div
+                    className="form-field full"
+                    style={{
+                      background: '#FFFBEB',
+                      border: '1px solid #FDE68A',
+                      borderRadius: 12,
+                      padding: '12px 14px',
+                    }}
+                  >
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: 10,
+                        fontSize: 13,
+                        color: '#78350F',
+                        lineHeight: 1.55,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={agreedLegal}
+                        onChange={(e) => setAgreedLegal(e.target.checked)}
+                        style={{ marginTop: 3, flexShrink: 0 }}
+                        required
+                      />
+                      <span>
+                        <strong>[필수]</strong> 본 서비스는 무료 배포 버전의 자가 기장 보조 도구(세무대리 아님)이며, 영수증 이미지는 사이트 DB에 저장되지 않고 본인 Google Drive에만 보관됨을 확인하고{' '}
+                        {onOpenLegal ? (
+                          <>
+                            <button
+                              type="button"
+                              style={{
+                                background: 'none',
+                                border: 0,
+                                padding: 0,
+                                color: '#B45309',
+                                fontWeight: 700,
+                                textDecoration: 'underline',
+                                cursor: 'pointer',
+                                fontSize: 'inherit',
+                              }}
+                              onClick={() => onOpenLegal('terms')}
+                            >
+                              이용약관
+                            </button>
+                            {' · '}
+                            <button
+                              type="button"
+                              style={{
+                                background: 'none',
+                                border: 0,
+                                padding: 0,
+                                color: '#B45309',
+                                fontWeight: 700,
+                                textDecoration: 'underline',
+                                cursor: 'pointer',
+                                fontSize: 'inherit',
+                              }}
+                              onClick={() => onOpenLegal('privacy')}
+                            >
+                              개인정보처리방침
+                            </button>
+                            {' · '}
+                            <button
+                              type="button"
+                              style={{
+                                background: 'none',
+                                border: 0,
+                                padding: 0,
+                                color: '#B45309',
+                                fontWeight: 700,
+                                textDecoration: 'underline',
+                                cursor: 'pointer',
+                                fontSize: 'inherit',
+                              }}
+                              onClick={() => onOpenLegal('disclaimer')}
+                            >
+                              7대 세무 면책 조항
+                            </button>
+                          </>
+                        ) : (
+                          '이용약관 · 개인정보처리방침 · 7대 세무 면책 조항'
+                        )}
+                        에 동의합니다.
+                      </span>
+                    </label>
+                  </div>
+                )}
               </div>
 
-              <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={saving}>
+              <button
+                type="submit"
+                className="btn btn-primary btn-lg btn-block"
+                disabled={saving || (isFirstTime && !agreedLegal)}
+              >
                 {saving
                   ? '사업자 생성 중...'
                   : isFirstTime
