@@ -640,6 +640,437 @@ describe('Korean Tax Bookkeeping & Double-Entry Accounting Engine', () => {
     expect(simplePkg.pageCount).toBe(5 + 4 + 3);
     expect(String.fromCharCode(...simplePkg.bytes.slice(0, 5))).toBe('%PDF-');
   });
+
+  test('L-1 (장부 사례 1): 동일 비용(샷시 자본적지출·도배 수익적지출·5만 원 간이영수증) — 일반과세자 vs 간이과세자 vs 비사업자 개인 분기 검증', () => {
+    const commercialCase: AuctionCase = {
+      ...biz1Cases[0],
+      id: 'l1-shop',
+      taxType: 'taxable',
+      status: 'holding',
+      metadata: {
+        ...biz1Cases[0].metadata,
+        propertySubtype: 'commercial',
+        exclusiveAreaSqm: 110,
+        acquisitionPurpose: 'rental',
+      },
+    };
+    const generalProfile: UserProfile = { ...biz1Profile, businessType: 'general' };
+    const simplifiedProfile: UserProfile = { ...biz1Profile, businessType: 'simplified' };
+    const individualProfile: UserProfile = { ...biz1Profile, businessType: 'individual' };
+
+    // 1) 일반과세자: 샷시(550만/VAT 50만) 공제 O, 5만 원 간이영수증 2% 가산세 경고 O
+    const genSash = classifyAuctionExpense(
+      { auctionCategory: '자본적지출(수리)', totalAmount: 5_500_000, vatAmount: 500_000, evidenceType: 'tax_invoice' },
+      commercialCase,
+      generalProfile
+    );
+    expect(genSash.isVatDeductible).toBe(true);
+    expect(genSash.ledgerSection).toBe('fixed_asset');
+    expect(genSash.expenditureNature).toBe('capital');
+
+    const genSimple50k = classifyAuctionExpense(
+      { auctionCategory: '기타비용', totalAmount: 50_000, vatAmount: 0, evidenceType: 'simple_receipt' },
+      commercialCase,
+      generalProfile
+    );
+    expect(genSimple50k.warningFlags.some((w) => w.includes('가산세 2%'))).toBe(true);
+
+    // 2) 간이과세자: 샷시 전액공제 불가 + 0.5% 세액공제 안내 경고
+    const simpSash = classifyAuctionExpense(
+      { auctionCategory: '자본적지출(수리)', totalAmount: 5_500_000, vatAmount: 500_000, evidenceType: 'tax_invoice' },
+      commercialCase,
+      simplifiedProfile
+    );
+    expect(simpSash.isVatDeductible).toBe(false);
+    expect(simpSash.warningFlags.some((w) => w.includes('간이과세자'))).toBe(true);
+
+    // 3) 비사업자 개인(양도세 대비): 5만 원 간이영수증 2% 가산세 경고 없음, 도배(수익적지출) 양도세 불인정 경고 O
+    const indSimple50k = classifyAuctionExpense(
+      { auctionCategory: '기타비용', totalAmount: 50_000, vatAmount: 0, evidenceType: 'simple_receipt' },
+      commercialCase,
+      individualProfile
+    );
+    expect(indSimple50k.warningFlags.some((w) => w.includes('가산세 2%'))).toBe(false);
+
+    const indWallpaper = classifyAuctionExpense(
+      { auctionCategory: '수익적지출(수선)', totalAmount: 1_100_000, vatAmount: 100_000, evidenceType: 'credit_card' },
+      commercialCase,
+      individualProfile
+    );
+    expect(indWallpaper.isVatDeductible).toBe(false);
+    expect(indWallpaper.warningFlags.some((w) => w.includes('양도세 필요경비 불인정'))).toBe(true);
+  });
+
+  test('L-2 (장부 사례 2): 미매도 계약금(선수금 3천만) + 임대보증금(5천만) + 위약금(1천만) + 관리비 정산(55만) 혼합 시 부채/수입 완전 분리 & 대차 일치', () => {
+    const mixedCase: AuctionCase = {
+      ...biz1Cases[0],
+      id: 'l2-mixed',
+      taxType: 'mixed',
+      status: 'holding',
+      winningBidAmount: 400_000_000,
+      metadata: {
+        ...biz1Cases[0].metadata,
+        propertySubtype: 'commercial',
+        acquisitionPurpose: 'rental',
+      },
+    };
+    const mk = (overrides: Partial<LedgerEntry> & { id: string }): LedgerEntry => ({
+      ownerId: 'u',
+      businessId: 'b',
+      caseId: 'l2-mixed',
+      evidenceCode: overrides.id,
+      transactionDate: '2026-06-15',
+      ledgerSection: 'income',
+      auctionCategory: '기타비용',
+      description: 'test',
+      counterpartyName: '상대방',
+      counterpartyBizNo: '',
+      supplyAmount: 0,
+      vatAmount: 0,
+      totalAmount: 0,
+      paymentMethod: 'transfer',
+      evidenceType: 'transfer_agreement',
+      isVatDeductible: false,
+      expenditureNature: 'income',
+      warningFlags: [],
+      isVerified: true,
+      memo: '',
+      createdAt: '',
+      updatedAt: '',
+      ...overrides,
+    });
+
+    const entries: LedgerEntry[] = [
+      mk({
+        id: 'L2-1',
+        transactionDate: '2026-02-10',
+        ledgerSection: 'fixed_asset',
+        auctionCategory: '낙찰가/잔금',
+        expenditureNature: 'acquisition',
+        evidenceType: 'tax_notice',
+        paymentMethod: 'court',
+        supplyAmount: 400_000_000,
+        totalAmount: 400_000_000,
+      }),
+      mk({
+        id: 'L2-2',
+        transactionDate: '2026-03-01',
+        auctionCategory: '임대보증금 수령',
+        supplyAmount: 50_000_000,
+        totalAmount: 50_000_000,
+      }),
+      mk({
+        id: 'L2-3',
+        transactionDate: '2026-05-10',
+        auctionCategory: '계약금·중도금 수령',
+        supplyAmount: 30_000_000,
+        totalAmount: 30_000_000,
+      }),
+      mk({
+        id: 'L2-4',
+        transactionDate: '2026-06-20',
+        auctionCategory: '위약금·보상금',
+        supplyAmount: 10_000_000,
+        totalAmount: 10_000_000,
+      }),
+      mk({
+        id: 'L2-5',
+        transactionDate: '2026-07-05',
+        auctionCategory: '관리비·공과금 정산수입',
+        evidenceType: 'tax_invoice',
+        supplyAmount: 500_000,
+        vatAmount: 50_000,
+        totalAmount: 550_000,
+      }),
+    ];
+
+    const summary = buildSelfFilingSummary(entries, [mixedCase], entries, biz1Profile);
+    expect(summary.totalLiabilityDeposits).toBe(50_000_000); // 보증금 5천만 -> 부채
+    expect(summary.totalPendingAdvances).toBe(30_000_000); // 미매도 계약금 3천만 -> 선수금 부채
+    expect(summary.totalIncomeSupply).toBe(10_500_000); // 위약금 1천만 + 관리비 공급가 50만만 매출!
+    expect(summary.vatSalesTax).toBe(50_000);
+
+    const cfg: BusinessAccountingConfig = {
+      ...normalizeAccountingConfig(undefined),
+      openingCashBank: 420_000_000,
+    };
+    const dbl = buildDoubleEntryPackage(entries, [mixedCase], entries, cfg);
+    expect(dbl.isBalanced).toBe(true);
+    expect(dbl.balanceSheet.isEndingBsBalanced).toBe(true);
+    expect(dbl.balanceSheet.lines.find((l) => l.accountCode === '259')?.amount).toBe(30_000_000);
+    expect(dbl.balanceSheet.lines.find((l) => l.accountCode === '295')?.amount).toBe(50_000_000);
+  });
+
+  test('L-3 (장부 사례 3): 역마진 손실 매도(원가 3억 1,950만 → 매도가 2억 9,500만 · 중개비 150만) — 결손금·대차일치·별지 16호 양도차손 검증', () => {
+    const lossCase: AuctionCase = {
+      ...biz1Cases[0],
+      id: 'l3-loss',
+      status: 'sold',
+      winningBidAmount: 300_000_000,
+      bidDate: '2026-01-10',
+      balanceDueDate: '2026-02-10',
+      metadata: {
+        ...biz1Cases[0].metadata,
+        acquisitionPurpose: 'trading',
+        propertySubtype: 'apartment',
+        exclusiveAreaSqm: 84,
+      },
+    };
+    const mk = (overrides: Partial<LedgerEntry> & { id: string }): LedgerEntry => ({
+      ownerId: 'u',
+      businessId: 'b',
+      caseId: 'l3-loss',
+      evidenceCode: overrides.id,
+      transactionDate: '2026-02-10',
+      ledgerSection: 'fixed_asset',
+      auctionCategory: '낙찰가/잔금',
+      description: 'loss-test',
+      counterpartyName: '거래처',
+      counterpartyBizNo: '',
+      supplyAmount: 0,
+      vatAmount: 0,
+      totalAmount: 0,
+      paymentMethod: 'transfer',
+      evidenceType: 'tax_notice',
+      isVatDeductible: false,
+      expenditureNature: 'acquisition',
+      warningFlags: [],
+      isVerified: true,
+      memo: '',
+      createdAt: '',
+      updatedAt: '',
+      ...overrides,
+    });
+
+    const entries: LedgerEntry[] = [
+      mk({ id: 'L3-1', auctionCategory: '낙찰가/잔금', supplyAmount: 300_000_000, totalAmount: 300_000_000 }),
+      mk({ id: 'L3-2', auctionCategory: '취득세·등록세', supplyAmount: 3_500_000, totalAmount: 3_500_000 }),
+      mk({ id: 'L3-3', auctionCategory: '명도·이사비', evidenceType: 'transfer_agreement', supplyAmount: 4_000_000, totalAmount: 4_000_000 }),
+      mk({ id: 'L3-4', auctionCategory: '자본적지출(수리)', expenditureNature: 'capital', evidenceType: 'tax_invoice', supplyAmount: 12_000_000, totalAmount: 12_000_000 }),
+      mk({ id: 'L3-5', transactionDate: '2026-08-20', ledgerSection: 'income', auctionCategory: '매도대금(양도/매각)', expenditureNature: 'income', evidenceType: 'transfer_agreement', supplyAmount: 295_000_000, totalAmount: 295_000_000 }),
+      mk({ id: 'L3-6', transactionDate: '2026-08-20', ledgerSection: 'expense', auctionCategory: '중개보수', expenditureNature: 'acquisition', evidenceType: 'tax_invoice', supplyAmount: 1_500_000, totalAmount: 1_500_000 }),
+    ];
+
+    const summary = buildSelfFilingSummary(entries, [lossCase], entries, biz1Profile);
+    expect(summary.soldPropertyCogs).toBe(319_500_000);
+    // 매도 중개보수(150만)는 소득세법 제97조 양도비 필요경비 포함 -> 295,000,000 - 321,000,000 = -26,000,000원
+    expect(summary.propertyTransfers[0].estimatedTransferGain).toBe(-26_000_000);
+
+    const cfg: BusinessAccountingConfig = {
+      ...normalizeAccountingConfig(undefined),
+      openingCashBank: 350_000_000,
+    };
+    const dbl = buildDoubleEntryPackage(entries, [lossCase], entries, cfg);
+    expect(dbl.isBalanced).toBe(true);
+    expect(dbl.incomeStatement.totalRevenue).toBe(295_000_000);
+    expect(dbl.incomeStatement.totalCogs).toBe(319_500_000);
+    expect(dbl.incomeStatement.grossProfit).toBe(-24_500_000);
+    expect(dbl.incomeStatement.netIncome).toBe(-26_000_000); // 결손금 2,600만 원 정확 반영
+    expect(dbl.balanceSheet.isEndingBsBalanced).toBe(true); // 적자 결손금에서도 재무상태표 차변=대변 1원 오차 없이 일치!
+
+    const ntsForms = buildNtsTaxAdjustmentForms({
+      entries,
+      cases: [lossCase],
+      profile: biz1Profile,
+      selfSummary: summary,
+      doubleEntry: dbl,
+      accountingConfig: cfg,
+    });
+    const sup = buildStatutorySupplementalForms({
+      entries,
+      allEntries: entries,
+      cases: [lossCase],
+      selfSummary: summary,
+      doubleEntry: dbl,
+      ntsForms,
+    });
+    expect(sup.form16.rows.length).toBe(1);
+    expect(sup.form16.rows[0].transferGain).toBe(-26_000_000); // 매도중개비 150만 포함 양도차손 -2,600만
+    expect(sup.form16.rows[0].calculatedIncomeTax).toBe(0); // 양도차손이므로 산출세액 0원!
+  });
+
+  test('L-4 (장부 사례 4): 3만 원 경계 비적격증빙 & 법정 예외(명도합의금·낙찰잔금) — 별지 제40호의5 영수증수취명세서 2% 가산세 정밀 검증', () => {
+    const corpProfile: UserProfile = { ...biz1Profile, businessType: 'corporate', businessName: '(주)테스트법인' };
+    const baseCase: AuctionCase = { ...biz1Cases[0], id: 'l4-case', status: 'holding' };
+    const mk = (overrides: Partial<LedgerEntry> & { id: string }): LedgerEntry => ({
+      ownerId: 'u',
+      businessId: 'b',
+      caseId: 'l4-case',
+      evidenceCode: overrides.id,
+      transactionDate: '2026-04-10',
+      ledgerSection: 'expense',
+      auctionCategory: '기타비용',
+      description: 'receipt-test',
+      counterpartyName: '상대처',
+      counterpartyBizNo: '',
+      supplyAmount: overrides.totalAmount || 0,
+      vatAmount: 0,
+      totalAmount: 0,
+      paymentMethod: 'cash',
+      evidenceType: 'simple_receipt',
+      isVatDeductible: false,
+      expenditureNature: 'operating',
+      warningFlags: [],
+      isVerified: true,
+      memo: '',
+      createdAt: '',
+      updatedAt: '',
+      ...overrides,
+    });
+
+    const entries: LedgerEntry[] = [
+      mk({ id: 'L4-1', totalAmount: 25_000, evidenceType: 'simple_receipt', description: '3만 원 이하 간이영수증 (가산세 제외)' }),
+      mk({ id: 'L4-2', totalAmount: 80_000, evidenceType: 'simple_receipt', description: '3만 원 초과 간이영수증 (2% 가산세)' }),
+      mk({ id: 'L4-3', totalAmount: 250_000, evidenceType: 'none', description: '3만 원 초과 증빙 미첨부 (2% 가산세)' }),
+      mk({ id: 'L4-4', ledgerSection: 'fixed_asset', auctionCategory: '명도·이사비', expenditureNature: 'acquisition', evidenceType: 'transfer_agreement', paymentMethod: 'transfer', totalAmount: 5_000_000, description: '명도 합의금 (예외 제외)' }),
+      mk({ id: 'L4-5', ledgerSection: 'fixed_asset', auctionCategory: '낙찰가/잔금', expenditureNature: 'acquisition', evidenceType: 'transfer_agreement', paymentMethod: 'transfer', totalAmount: 150_000_000, description: '낙찰 잔금 (예외 제외)' }),
+    ];
+
+    const summary = buildSelfFilingSummary(entries, [baseCase], entries, corpProfile);
+    const dbl = buildDoubleEntryPackage(entries, [baseCase], entries, {
+      ...normalizeAccountingConfig(undefined),
+      openingCashBank: 200_000_000,
+    });
+    const ntsForms = buildNtsTaxAdjustmentForms({
+      entries,
+      cases: [baseCase],
+      profile: corpProfile,
+      selfSummary: summary,
+      doubleEntry: dbl,
+      accountingConfig: normalizeAccountingConfig(undefined),
+    });
+    const sup = buildStatutorySupplementalForms({
+      entries,
+      allEntries: entries,
+      cases: [baseCase],
+      selfSummary: summary,
+      doubleEntry: dbl,
+      ntsForms,
+    });
+
+    expect(sup.form40_5.reportableCount).toBe(2); // 8만 + 25만 2건만 가산세 대상!
+    expect(sup.form40_5.reportableTotal).toBe(330_000);
+    expect(sup.form40_5.estimatedPenalty2Pct).toBe(6_600); // 330,000 * 2% = 6,600원
+  });
+
+  test('L-5 (장부 사례 5): 업무용 화물차(공제 O) vs 비영업용 승용차(불공제) vs 토지 매입세액 불공제 + 간주임대료 매출부가세 검증', () => {
+    const truckCase: AuctionCase = {
+      ...biz1Cases[0],
+      id: 'l5-truck',
+      assetType: 'vehicle',
+      taxType: 'taxable',
+      metadata: { isNonBusinessPassengerCar: false },
+    };
+    const sedanCase: AuctionCase = {
+      ...biz1Cases[0],
+      id: 'l5-sedan',
+      assetType: 'vehicle',
+      taxType: 'taxable',
+      metadata: { isNonBusinessPassengerCar: true },
+    };
+    const landCase: AuctionCase = {
+      ...biz1Cases[0],
+      id: 'l5-land',
+      assetType: 'real_estate',
+      taxType: 'taxable',
+      metadata: { propertySubtype: 'land', acquisitionPurpose: 'trading' },
+    };
+
+    const truckRepair = classifyAuctionExpense(
+      { auctionCategory: '수익적지출(수선)', totalAmount: 1_100_000, vatAmount: 100_000, evidenceType: 'tax_invoice' },
+      truckCase,
+      biz1Profile
+    );
+    expect(truckRepair.isVatDeductible).toBe(true);
+
+    const sedanRepair = classifyAuctionExpense(
+      { auctionCategory: '수익적지출(수선)', totalAmount: 1_100_000, vatAmount: 100_000, evidenceType: 'tax_invoice' },
+      sedanCase,
+      biz1Profile
+    );
+    expect(sedanRepair.isVatDeductible).toBe(false);
+    expect(sedanRepair.warningFlags.some((w) => w.includes('비영업용 소형승용차'))).toBe(true);
+
+    const landWork = classifyAuctionExpense(
+      { auctionCategory: '자본적지출(수리)', totalAmount: 5_500_000, vatAmount: 500_000, evidenceType: 'tax_invoice' },
+      landCase,
+      biz1Profile
+    );
+    expect(landWork.isVatDeductible).toBe(false);
+    expect(landWork.warningFlags.some((w) => w.includes('토지 관련 매입세액 불공제'))).toBe(true);
+
+    // 상가 간주임대료 정산 매출부가세 집계 확인
+    const deemedEntry: LedgerEntry = {
+      id: 'L5-deemed',
+      ownerId: 'u',
+      businessId: 'b',
+      caseId: 'l5-truck',
+      evidenceCode: 'EV-DEEMED',
+      transactionDate: '2026-06-30',
+      ledgerSection: 'income',
+      auctionCategory: '간주임대료 정산',
+      description: '상가 보증금 1기 간주임대료',
+      counterpartyName: '자체정산',
+      counterpartyBizNo: '',
+      supplyAmount: 1_000_000,
+      vatAmount: 100_000,
+      totalAmount: 1_100_000,
+      paymentMethod: 'other',
+      evidenceType: 'tax_notice',
+      isVatDeductible: false,
+      expenditureNature: 'income',
+      warningFlags: [],
+      isVerified: true,
+      memo: '',
+      createdAt: '',
+      updatedAt: '',
+    };
+    const vatSum = buildSelfFilingSummary([deemedEntry], [truckCase], [deemedEntry], biz1Profile);
+    expect(vatSum.vatSalesSupply).toBe(1_000_000);
+    expect(vatSum.vatSalesTax).toBe(100_000);
+  });
+
+  test('L-6 (장부 사례 6): 업종별 복식부기·간편장부·외부조정 경계선 검증 (임대 7,500만 · 일반 8,000만 · 법인 매출 0원)', () => {
+    const rentalCase: AuctionCase = {
+      ...biz1Cases[0],
+      metadata: { ...biz1Cases[0].metadata, acquisitionPurpose: 'rental' },
+    };
+    const tradingCase: AuctionCase = {
+      ...biz1Cases[0],
+      metadata: { ...biz1Cases[0].metadata, acquisitionPurpose: 'trading' },
+    };
+
+    // 1) 주택임대 개인: 7,400만(간편) vs 7,500만(복식)
+    const rentalExemptProfile: UserProfile = {
+      ...biz1Profile,
+      businessType: 'exempt',
+      accountingConfig: { ...normalizeAccountingConfig(undefined), priorYearRevenue: 74_000_000 },
+    };
+    expect(evaluateBookkeepingObligation(rentalExemptProfile, 74_000_000, 'auto', [rentalCase]).regime).toBe('simplified');
+
+    const rentalOver75Profile: UserProfile = {
+      ...rentalExemptProfile,
+      accountingConfig: { ...normalizeAccountingConfig(undefined), priorYearRevenue: 75_000_000 },
+    };
+    expect(evaluateBookkeepingObligation(rentalOver75Profile, 75_000_000, 'auto', [rentalCase]).regime).toBe('double_entry');
+
+    // 2) 일반과세자 8천만 기준: 7,900만(간편) vs 8,100만(복식)
+    const generalUnder80: UserProfile = {
+      ...biz1Profile,
+      businessType: 'general',
+      accountingConfig: { ...normalizeAccountingConfig(undefined), priorYearRevenue: 0 },
+    };
+    expect(evaluateBookkeepingObligation(generalUnder80, 79_000_000, 'auto', [tradingCase]).regime).toBe('simplified');
+    expect(evaluateBookkeepingObligation(generalUnder80, 81_000_000, 'auto', [tradingCase]).regime).toBe('double_entry');
+
+    // 3) 신규 법인(매출 0원): 무조건 복식부기 의무자!
+    const zeroRevCorp: UserProfile = {
+      ...biz1Profile,
+      businessType: 'corporate',
+      accountingConfig: { ...normalizeAccountingConfig(undefined), priorYearRevenue: 0 },
+    };
+    expect(evaluateBookkeepingObligation(zeroRevCorp, 0, 'auto', [tradingCase]).regime).toBe('double_entry');
+  });
 });
 
 
